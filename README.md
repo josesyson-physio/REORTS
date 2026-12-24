@@ -2,7 +2,23 @@
 
 The physiotherapist's app for MotionPlus Physio clinics. Therapists record daily sessions across five therapy fields and send weekly patient reports to admin as PDFs. They also get clinical tools, a handbook and the Jose’s Field Notes feed.
 
-The live app runs as a Claude artifact. Patient data is stored in the artifact's own database, **not in this repository**. This repo holds the app's code and content only.
+REPORTS runs two ways from the same files:
+
+- **Phone app (GitHub Pages):** https://josesyson-physio.github.io/REORTS/ — installs on the home screen with the REPORTS icon, works offline, **no AI**. Each therapist's records are saved **only on their own phone**; weekly reports go to admin as the WhatsApp PDF.
+- **Claude artifact:** the same app inside Claude, with a shared database and AI help.
+
+No patient data is ever stored in this repository. This repo holds the app's code and content only.
+
+## Phone app
+
+1. **Turn it on once:** repo **Settings → Pages → Build and deployment → Source: Deploy from a branch → Branch: `main`, folder `/ (root)` → Save.** After a minute the app is at the link above.
+2. **Install on a phone:** open the link → Android Chrome: tap **Install** (or ⋮ → *Install app*); iPhone Safari: **Share → Add to Home Screen**. It opens with the REPORTS logo, full screen.
+3. **Log in:** each therapist opens their personal setup link and sets a 4–8 digit passcode. The passcode is asked again only after 3 minutes without use.
+4. **Backups:** records live only on that phone. 👤 → *This phone* → **Back up** saves a file; **Restore** brings it back on a new phone. The file holds patient records, so keep it private.
+5. **Who's who:** no staff names or emails are in this repo. Dr. Jose sends each therapist a personal setup link on WhatsApp (`…/REORTS/#join=CODE`); they open it once, or paste it on the setup screen, and set their passcode. Claude can make new links. On iPhone, a home-screen app keeps its own storage, so paste the link inside the installed app.
+6. **Updates:** push to `main`; phones pick up the new version the next time the app is opened online. When files change, bump `VERSION` in `sw.js`.
+
+Phone-app files: `local.js` (on-phone storage, setup links, install, backup — does nothing inside Claude), `sw.js` (offline), `manifest.webmanifest`, `icons/`.
 
 ## What's inside
 

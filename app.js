@@ -37,6 +37,8 @@ const nice = s => s ? parse(s).toLocaleDateString("en-IN", { day: "2-digit", mon
 const short = s => s ? parse(s).toLocaleDateString("en-IN", { day: "2-digit", month: "short" }) : "";
 const uid = () => "p" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const toast = m => { const t = $("toast"); t.textContent = m; t.classList.add("on"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("on"), 2600); };
+/* phone app (GitHub Pages / home screen): no AI, records stay on this phone — see local.js */
+const APP = !!window.MP_STANDALONE, NOAI = APP, SAVED = APP ? "Saved on phone" : "Synced";
 const store = { get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
 const opt = (arr, sel) => arr.map(([v, l]) => `<option value="${esc(v)}"${String(v) === String(sel) ? " selected" : ""}>${esc(l)}</option>`).join("");
 const initials = n => String(n || "?").split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join("");
@@ -232,7 +234,7 @@ const wkStatus = (pid, mon) => S.weeks[pid + "_" + mon]?.status || (S.weeks[pid 
 const statusPill = s => `<span class="pill ${RSTAT[s][1]}">${RSTAT[s][0]}</span>`;
 const overallPill = o => `<span class="pill ${o === "Improving" ? "g" : o === "Needs attention" ? "r" : o === "Stable" ? "a" : ""}">${esc(o)}</span>`;
 function header(title, sub, right = "") {
-  return `<div class="top"><div><h1>${title}</h1>${sub ? `<p>${sub}</p>` : ""}</div><div class="row">${right}<span id="sync" class="${ready ? "ok" : ""}"><i></i>${ready ? (db ? "Synced" : "Offline — sign in to save") : "Connecting…"}</span></div></div>`;
+  return `<div class="top"><div><h1>${title}</h1>${sub ? `<p>${sub}</p>` : ""}</div><div class="row">${right}<span id="sync" class="${ready ? "ok" : ""}"><i></i>${ready ? (db ? SAVED : "Offline — sign in to save") : "Connecting…"}</span></div></div>`;
 }
 function render() {
   document.querySelectorAll("#nav button").forEach(b => b.toggleAttribute("aria-current", false));
@@ -259,7 +261,7 @@ function vToday(){
  <div class="roundtext"><small>${esc(clinicLabel())}</small><h2>${!pr.total?"No active patients":left?left+" record"+(left===1?"":"s")+" left":"All records complete"}</h2>
  ${next?`<button id="nextB" data-n="${esc(next.id)}">Record next · ${esc(pname(next))} →</button>`:'<button data-open="patients">View patients →</button>'}</div></div>
  <div class="pair"><button data-open="patients">👥 Patients</button><button data-open="reports">📝 Weekly reports${due?`<b>${due}</b>`:""}</button></div>
- <div class="ch"><h2>Today’s list</h2><span id="sync" class="${ready?"ok":""}"><i></i>${ready?(db?"Synced":"Offline"):"Connecting…"}</span></div>
+ <div class="ch"><h2>Today’s list</h2><span id="sync" class="${ready?"ok":""}"><i></i>${ready?(db?SAVED:"Offline"):"Connecting…"}</span></div>
  <input id="tq" type="search" aria-label="Search patients" placeholder="🔎  Name, case ID or diagnosis" value="${esc(ui.pq)}">
  <div class="filterbar">${["All","Pending","Done"].map((t,i)=>`<button aria-pressed="${(ui.filterDay||0)===i}" data-filter="${i}">${t} ${[pr.total,left,pr.done][i]}</button>`).join("")}</div>
  <div id="tList" class="daylist"></div></section>`;
@@ -760,7 +762,7 @@ async function hbAsk(t) {
 
 /* ---------- other AI assistants: one-tap handoff, no API ---------- */
 const OTHER_AI = [["chatgpt", "ChatGPT", "https://chatgpt.com/"], ["copilot", "Copilot", "https://copilot.microsoft.com/"], ["gemini", "Gemini", "https://gemini.google.com/app"]];
-const aiOut = key => `<span class="row" style="gap:6px">${OTHER_AI.map(([k, n, u]) => `<a class="btn sm ghost" href="${u}" target="_blank" rel="noopener" data-ai2="${key}" data-n="${n}">↗ ${n}</a>`).join("")}</span>`;
+const aiOut = key => NOAI ? "" : `<span class="row" style="gap:6px">${OTHER_AI.map(([k, n, u]) => `<a class="btn sm ghost" href="${u}" target="_blank" rel="noopener" data-ai2="${key}" data-n="${n}">↗ ${n}</a>`).join("")}</span>`;
 const AI2 = {};
 function bindAiOut(key, makePrompt) { AI2[key] = makePrompt; }
 document.addEventListener("click", async e => {
@@ -1023,9 +1025,14 @@ let su = { tid: "", clinics: [] };
 function openSetup(edit) {
   const c = myClaim();
   su = edit && c ? { tid: c.tid, clinics: [...(c.clinics || [])], edit: 1 } : { tid: "", clinics: [], typed: "", hit: null };
+  if (APP && !edit) { const t = S.team[window.MP_APP?.joined?.()] || null; if (t) { su.hit = t; su.tid = t.id; su.clinics = [...(t.clinics || [t.clinic])]; } }
   $("gate").hidden = false; drawSetup();
   if (!edit && EMAIL && !su.typed) { su.typed = EMAIL; suMatch().then(drawSetup); }
 }
+/* phone app: who this phone belongs to comes from Dr. Jose's personal setup link */
+const appStep1 = () => su.hit
+  ? `<div class="g-step"><div class="lbl">1 · You</div><p style="font-size:17px;margin:8px 0 0;font-weight:700;color:var(--hot,#67efd2)">✓ This link is for ${esc(su.hit.name)}</p></div>`
+  : `<div class="g-step"><div class="lbl">1 · Your setup link</div><input id="suLink" type="text" placeholder="Paste the link Dr. Jose sent you" autocomplete="off" autocapitalize="off" spellcheck="false" style="min-height:56px;font-size:16px;margin-top:8px"><p id="suMsg" class="note" style="margin:8px 0 0;font-size:14px">${su.badLink ? "🔒 That isn't a REPORTS setup link — copy the whole link from Dr. Jose's message." : "Open the personal setup link Dr. Jose sent you on WhatsApp, or paste it here."}</p></div>`;
 /* match what the therapist typed: their registered email, or (only for people without an email on file yet) their name */
 async function suMatch() {
   const typed = (su.typed || "").trim(), prev = su.tid; su.hit = null; su.byName = null;
@@ -1041,7 +1048,7 @@ function suMsg() {
   const typed = (su.typed || "").trim(); if (!typed) return "Type the email address Dr. Jose registered for you.";
   if (su.byName) return "🔒 Use the email address Dr. Jose registered for you, not your name.";
   const t = su.hit; if (!t) return typed.length < 3 ? "Keep typing…" : typed.includes("@") ? (/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(typed) ? "No match — check the spelling, or ask Dr. Jose which email he registered." : "Keep typing…") : "No match on the MotionPlus team list — type your email address.";
-  const tb = takenBy(t.id); if (tb && tb !== UID) return "🔒 This account is already linked to another claude.ai login. Ask Dr. Jose to reset it.";
+  const tb = takenBy(t.id); if (tb && tb !== UID) return (APP ? "🔒 Someone else already set up this account on this phone." : "🔒 This account is already linked to another claude.ai login. Ask Dr. Jose to reset it.");
   return tb === UID ? `✓ This is already your account, ${t.name}.` : `✓ Found you, ${t.name}. Tick your clinics and set your passcode.`;
 }
 function drawSetup() {
@@ -1049,15 +1056,21 @@ function drawSetup() {
   $("gate").innerHTML = `<div class="g-box${su.drawn ? "" : " rise"}">
     <div class="row" style="justify-content:space-between"><img src="logo.jpg" alt="MotionPlus Physio" style="width:64px;border-radius:14px;background:#fff;padding:3px;box-shadow:0 0 30px rgba(255,59,71,.6)">${su.edit ? '<button class="btn sm ghost" id="gX">Close</button>' : ""}</div>
     <h1>${su.edit ? "Your <span class=grad>clinics</span>" : "One-time <span class=grad>setup</span>"}</h1>
-    <p class="note" style="font-size:16px">${su.edit ? "Tick every clinic you work at." : "Log in once with your email. It gets locked to the claude.ai account you're signed in with, and your passcode keeps it yours. Every week your patients' reports go to admin from here."}</p>
+    <p class="note" style="font-size:16px">${su.edit ? "Tick every clinic you work at." : (APP ? "Set up once with your personal link. " : "Log in once with your email. ") + (APP ? "It stays on this phone, and your passcode keeps it yours." : "It gets locked to the claude.ai account you're signed in with, and your passcode keeps it yours.") + " Every week your patients' reports go to admin from here."}</p>
     ${c?.conflict ? `<div class="flag">This name was already linked to another account first. Ask Dr. Jose to reset it, or pick your own name below.</div>` : ""}
-    ${su.edit ? "" : `<div class="g-step"><div class="lbl">1 · Your email</div><input id="suName" type="text" inputmode="email" placeholder="e.g. yourname@gmail.com" value="${esc(su.typed || "")}" autocomplete="email" autocapitalize="off" spellcheck="false" style="min-height:56px;font-size:18px;margin-top:8px"><p id="suMsg" class="note" style="margin:8px 0 0;font-size:14px;font-weight:600;color:${/^✓/.test(suMsg()) ? "var(--grn)" : /^🔒|No match/.test(suMsg()) ? "#ff7a82" : "var(--mute)"}">${esc(suMsg())}</p></div>`}
+    ${su.edit ? "" : APP ? appStep1() : `<div class="g-step"><div class="lbl">1 · Your email</div><input id="suName" type="text" inputmode="email" placeholder="e.g. yourname@gmail.com" value="${esc(su.typed || "")}" autocomplete="email" autocapitalize="off" spellcheck="false" style="min-height:56px;font-size:18px;margin-top:8px"><p id="suMsg" class="note" style="margin:8px 0 0;font-size:14px;font-weight:600;color:${/^✓/.test(suMsg()) ? "var(--grn)" : /^🔒|No match/.test(suMsg()) ? "#ff7a82" : "var(--mute)"}">${esc(suMsg())}</p></div>`}
     <div class="g-step"><div class="lbl">${su.edit ? "" : "2 · "}Where do you work? <span class="note">Tick all that apply</span></div><div class="g-grid">${CLINICS.map(cl => `<button class="g-tile" data-c="${esc(cl)}" aria-pressed="${su.clinics.includes(cl)}" style="flex-direction:column;align-items:flex-start"><span style="display:flex;align-items:center;justify-content:center;width:100%;height:60px;background:#fff;border-radius:12px;padding:6px"><img src="${CLINIC_LOGO[cl]}" alt="" style="max-height:48px;max-width:100%"></span><span>${esc(cl.split(",")[0])}<small>${su.clinics.includes(cl) ? "✓ I work here" : esc(cl.split(",")[1] || "")}</small></span></button>`).join("")}</div></div>
     ${su.edit ? "" : `<div class="g-step"><div class="lbl">3 · Set your app passcode</div><p class="note" style="margin:6px 0 0;font-size:14px">${esc(pinHint)}</p><div class="pinrow">${pinFields(true)}</div><p id="suPinMsg" class="note" style="margin:6px 0 0;font-size:14px;font-weight:600;color:#ff7a82"></p></div>`}
     <button class="checkin" id="suGo" ${su.tid && su.clinics.length ? "" : "disabled"}>${su.edit ? "Save my clinics ✅" : "This is me — lock it 🔒"}</button>
     ${OWNER && !su.edit ? '<p style="text-align:center;margin-top:14px"><button class="btn sm ghost" id="suOwner">I\'m Dr. Jose — just looking</button></p>' : ""}
-    <p class="note" style="text-align:center;margin-top:12px">${UID ? "Linked to the claude.ai account on this device." : "Sign in to claude.ai to set up your account."}</p></div>`;
+    <p class="note" style="text-align:center;margin-top:12px">${UID ? (APP ? "Your records are saved only on this phone." : "Linked to the claude.ai account on this device.") : "Sign in to claude.ai to set up your account."}</p></div>`;
   su.drawn = 1;
+  if ($("suLink")) $("suLink").oninput = async e => {
+    const v = e.target.value; if (v.trim().length < 8) return;
+    const t = await window.MP_APP?.join?.(v);
+    if (!t) { su.badLink = 1; const m = $("suMsg"); if (m) m.textContent = "🔒 That isn't a REPORTS setup link — copy the whole link from Dr. Jose's message."; return; }
+    su.badLink = 0; su.hit = t; su.tid = t.id; su.clinics = [...t.clinics]; buzz(15); drawSetup();
+  };
   if ($("suName")) $("suName").oninput = async e => {
     su.typed = e.target.value; await suMatch(); if (su.typed !== $("suName")?.value) return;
     const p1 = $("pin1")?.value || "", p2 = $("pin2")?.value || "";
@@ -1074,7 +1087,7 @@ function drawSetup() {
 }
 async function saveClaim() {
   if (!db || !UID) return toast("Sign in to claude.ai first");
-  const t = S.team[su.tid]; if (!t) return;
+  const t = S.team[su.tid] || (su.hit?.id === su.tid ? su.hit : null); if (!t) return;
   const tb = takenBy(t.id); if (tb && tb !== UID) return toast("That account is already linked to another login");
   if (!su.edit) {
     const a = $("pin1")?.value.trim() || "", b = $("pin2")?.value.trim() || "", m = $("suPinMsg");
@@ -1262,6 +1275,7 @@ async function aiParent(p, mon) {
 }
 const CHATS = {};
 function chatCard(p) {
+  if (NOAI) return "";
   bindAiOut("case", () => casePrompt(p));
   const other = `<div class="row" style="margin-top:10px;justify-content:space-between"><span class="note">Also ask with your own account:</span>${aiOut("case")}</div>`;
   if (!AI) return `<div class="card"><div class="ch"><h3>🤖 Ask an AI about this case</h3></div><p class="note" style="margin:0">Copies a de-identified case summary and opens the assistant in your own account.</p>${other}</div>`;
@@ -1751,7 +1765,7 @@ hot?.ready ? hot.ready(boot) : boot(hot?.data ?? {});
 /* ---------- data ---------- */
 const editingNow = () => (ui.view === "session" || ui.view === "report") && document.activeElement && document.activeElement.closest("#main") && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
 let rt = null;
-function rerender() { clearTimeout(rt); rt = setTimeout(() => { if (ui.view === "session" || ui.view === "report") { const sy = $("sync"); if (sy) { sy.className = ready ? "ok" : ""; sy.lastChild.textContent = ready ? (db ? "Synced" : "Offline") : "Connecting…"; } if (editingNow()) return; if (ui.view === "session") return; } if (ui.view === "play" && GAME) return drawSide(); render(); }, 60); }
+function rerender() { clearTimeout(rt); rt = setTimeout(() => { if (ui.view === "session" || ui.view === "report") { const sy = $("sync"); if (sy) { sy.className = ready ? "ok" : ""; sy.lastChild.textContent = ready ? (db ? SAVED : "Offline") : "Connecting…"; } if (editingNow()) return; if (ui.view === "session") return; } if (ui.view === "play" && GAME) return drawSide(); render(); }, 60); }
 libReady.then(() => render());
 motReady.then(() => rerender());
 (async () => {

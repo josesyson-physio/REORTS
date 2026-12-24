@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#080f17"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><link rel="apple-touch-icon" href="reports.webp"><link rel="icon" href="reports.webp"><title>REPORTS</title>
+<meta name="theme-color" content="#080f17"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><link rel="apple-touch-icon" href="icons/apple-touch-icon.png"><link rel="manifest" href="manifest.webmanifest"><meta name="apple-mobile-web-app-title" content="REPORTS"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><script src="local.js"></script><link rel="icon" href="reports.webp"><title>REPORTS</title>
 <meta name="claude:search" content="A futuristic, dark neon clinic app for MotionPlus Physio therapists, with a ⌘K command bar, one-tap quick logging that copies the last session plan, and save-and-next patient flow. A cinematic welcome intro, daily check-in attendance, a daily motivation pop-up and team feed, then session records with outcome scores and a 250-exercise library, weekly reports submitted to admin as charted PDFs, a fact of the day and a handbook of clinical guides with treatment-flow steppers, quizzes and bookmarks, quick quiz games from the Learn Anywhere physiotherapy library, a Claude copilot that drafts notes, weekly summaries, exercise picks and parent messages in Indian languages, voice notes, a clinical toolkit of 40+ tools (ODI, NDI, LEFS, SPADI, Barthel, Berg, DGI, 10MWT, TUG, 6MWT, GCS, ASIA, milestones, MLU, Ottawa rules, red flags, metronome, breathing pacer, timers), badges, team wins, a weekly score built on patient improvement, punctuality, regularity and therapy time, streaks and an end-of-day thank-you. A physio-only Gen Z EMR and gamified clinic dashboard.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Sora:wght@500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -35,8 +35,27 @@ textarea{min-height:80px;resize:vertical}
 .lg-row .row{grid-column:1/-1;gap:6px}
 @media(max-width:700px){.lg-row{grid-template-columns:1fr 1fr}.lg-row>div:first-child{grid-column:1/-1}}
 </style>
+<style id="phoneapp">
+#splash{display:none}
+html.app #splash{display:grid;place-items:center;position:fixed;inset:0;z-index:9999;background:radial-gradient(420px 320px at 50% 38%,#1b1650,transparent 70%),#0a0822;transition:opacity .5s ease,visibility .5s}
+html.app.booted #splash{opacity:0;visibility:hidden;pointer-events:none}
+#splash>div{display:grid;justify-items:center;gap:14px;text-align:center}
+#splash>div>img{width:132px;height:132px;border-radius:30px;box-shadow:0 18px 50px #000a,0 0 60px #fce65333;animation:popin .7s cubic-bezier(.2,1.4,.4,1) both}
+#splash b{font:800 26px/1 Sora,Inter,sans-serif;letter-spacing:.16em;color:#f4f8fd}
+#splash .by{display:flex;align-items:center;gap:8px;color:#adbed1;font-size:13px}
+#splash .by img{border-radius:10px;background:#fff;padding:2px}
+@keyframes popin{from{transform:scale(.6);opacity:0}to{transform:none;opacity:1}}
+#instBar{position:fixed;left:50%;transform:translateX(-50%);top:calc(8px + env(safe-area-inset-top));z-index:70;width:min(94vw,460px);display:flex;align-items:center;gap:10px;padding:10px 10px 10px 12px;border-radius:16px;background:var(--card,#121f2c);border:1px solid var(--line,#283a4a);box-shadow:0 12px 30px #0008}
+#instBar img{width:40px;height:40px;border-radius:10px}
+#instBar span{flex:1;min-width:0}#instBar b{display:block;font-size:14px}#instBar small{display:block;color:var(--mute,#adbed1);font-size:12px}
+#instBar .btn{min-height:40px;padding:0 12px}
+.appbox{display:grid;gap:8px;margin-top:14px;padding-top:14px;border-top:1px solid var(--line,#283a4a)}
+.appbox h3{margin:0;font-size:16px}.appbox .note{margin:0}
+.appbox .row{display:flex;gap:8px}.appbox .row .btn{flex:1}
+</style>
 </head>
 <body>
+<div id="splash" aria-hidden="true"><div><img src="icons/icon-192.png" alt="" width="132" height="132"><b>REPORTS</b><span class="by">by <img src="logo.jpg" alt="MotionPlus Physio" width="44" height="44"></span></div></div>
 <style>
 .app{display:grid;grid-template-columns:250px minmax(0,1fr);min-height:100vh}
 aside{background:rgba(10,14,24,.75);backdrop-filter:blur(18px);border-right:1px solid var(--line);display:flex;flex-direction:column;position:sticky;top:0;height:100vh;padding:18px 14px;z-index:5}
