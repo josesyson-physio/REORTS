@@ -52,6 +52,9 @@ html.app.booted #splash{opacity:0;visibility:hidden;pointer-events:none}
 .appbox{display:grid;gap:8px;margin-top:14px;padding-top:14px;border-top:1px solid var(--line,#283a4a)}
 .appbox h3{margin:0;font-size:16px}.appbox .note{margin:0}
 .appbox .row{display:flex;gap:8px}.appbox .row .btn{flex:1}
+/* tables scroll sideways on phones instead of breaking headers letter by letter */
+main .scroll>table{width:max-content;min-width:100%}main table th,main table td{overflow-wrap:normal;word-break:normal}main table th{white-space:nowrap}
+.app-only{display:none}html.app .app-only{display:inline}html.app .ai-only{display:none}
 </style>
 </head>
 <body>
@@ -202,7 +205,7 @@ svg.ch1{width:100%;height:auto;display:block}
     <div class="f"><label for="pG2">Goal 2</label><input id="pG2"></div>
     <div class="f"><label for="pG3">Goal 3</label><input id="pG3"></div>
   </div>
-  <label class="row" style="margin-top:14px;align-items:flex-start;flex-wrap:nowrap"><input type="checkbox" id="pConsent" style="width:22px;height:22px;flex:none;margin-top:2px"><span>Patient / guardian consent recorded for MotionPlus records, reports and Claude AI drafting <small class="note" style="display:block">Without consent, the patient's records are still kept but the AI copilot stays off for them.</small></span></label>
+  <label class="row" style="margin-top:14px;align-items:flex-start;flex-wrap:nowrap"><input type="checkbox" id="pConsent" style="width:22px;height:22px;flex:none;margin-top:2px"><span>Patient / guardian consent recorded for MotionPlus records<span class="ai-only">, reports and Claude AI drafting</span><span class="app-only"> and reports</span> <small class="note" style="display:block">Without consent, the patient's records are still kept but the AI copilot stays off for them.</small></span></label>
   <label class="row" style="margin-top:14px"><input type="checkbox" id="pActive" style="width:22px;height:22px"> Active patient</label>
   <div class="row" style="margin-top:18px;justify-content:flex-end"><button type="button" class="btn ghost" id="pCancel">Cancel</button><button class="btn red" id="pSave">Save patient</button></div>
 </form></dialog>
