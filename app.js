@@ -1029,10 +1029,12 @@ function openSetup(edit) {
   $("gate").hidden = false; drawSetup();
   if (!edit && EMAIL && !su.typed) { su.typed = EMAIL; suMatch().then(drawSetup); }
 }
-/* phone app: who this phone belongs to comes from Dr. Jose's personal setup link */
+/* phone app: the therapist types their own name — it only lives on this phone */
+const drName = x => { const t = String(x || "").replace(/\s+/g, " ").trim().replace(/^dr\.?\s*/i, ""); return t ? "Dr. " + t.replace(/\b\w/g, c => c.toUpperCase()) : ""; };
+const nameId = x => "t-" + String(x || "").toLowerCase().replace(/^\s*dr\.?\s*/, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
 const appStep1 = () => su.hit
-  ? `<div class="g-step"><div class="lbl">1 · You</div><p style="font-size:17px;margin:8px 0 0;font-weight:700;color:var(--hot,#67efd2)">✓ This link is for ${esc(su.hit.name)}</p></div>`
-  : `<div class="g-step"><div class="lbl">1 · Your setup link</div><input id="suLink" type="text" placeholder="Paste the link Dr. Jose sent you" autocomplete="off" autocapitalize="off" spellcheck="false" style="min-height:56px;font-size:16px;margin-top:8px"><p id="suMsg" class="note" style="margin:8px 0 0;font-size:14px">${su.badLink ? "🔒 That isn't a REPORTS setup link — copy the whole link from Dr. Jose's message." : "Open the personal setup link Dr. Jose sent you on WhatsApp, or paste it here."}</p></div>`;
+  ? `<div class="g-step"><div class="lbl">1 · You</div><p style="font-size:17px;margin:8px 0 0;font-weight:700;color:var(--hot,#67efd2)">✓ This app is for ${esc(su.hit.name)}</p></div>`
+  : `<div class="g-step"><div class="lbl">1 · Your name</div><input id="suNew" type="text" placeholder="e.g. Dr. Yaseen" value="${esc(su.newName || "")}" autocomplete="name" autocapitalize="words" spellcheck="false" style="min-height:56px;font-size:18px;margin-top:8px"><p id="suMsg" class="note" style="margin:8px 0 0;font-size:14px;font-weight:600;color:${su.tid ? "var(--hot,#67efd2)" : "var(--mute)"}">${su.tid ? "✓ Reports will show your name as " + esc(drName(su.newName)) : "Type your name as you want it on your reports."}</p></div>`;
 /* match what the therapist typed: their registered email, or (only for people without an email on file yet) their name */
 async function suMatch() {
   const typed = (su.typed || "").trim(), prev = su.tid; su.hit = null; su.byName = null;
@@ -1056,7 +1058,7 @@ function drawSetup() {
   $("gate").innerHTML = `<div class="g-box${su.drawn ? "" : " rise"}">
     <div class="row" style="justify-content:space-between"><img src="logo.jpg" alt="MotionPlus Physio" style="width:64px;border-radius:14px;background:#fff;padding:3px;box-shadow:0 0 30px rgba(255,59,71,.6)">${su.edit ? '<button class="btn sm ghost" id="gX">Close</button>' : ""}</div>
     <h1>${su.edit ? "Your <span class=grad>clinics</span>" : "One-time <span class=grad>setup</span>"}</h1>
-    <p class="note" style="font-size:16px">${su.edit ? "Tick every clinic you work at." : (APP ? "Set up once with your personal link. " : "Log in once with your email. ") + (APP ? "It stays on this phone, and your passcode keeps it yours." : "It gets locked to the claude.ai account you're signed in with, and your passcode keeps it yours.") + " Every week your patients' reports go to admin from here."}</p>
+    <p class="note" style="font-size:16px">${su.edit ? "Tick every clinic you work at." : (APP ? "Set up once with your name. " : "Log in once with your email. ") + (APP ? "It stays on this phone, and your passcode keeps it yours." : "It gets locked to the claude.ai account you're signed in with, and your passcode keeps it yours.") + " Every week your patients' reports go to admin from here."}</p>
     ${c?.conflict ? `<div class="flag">This name was already linked to another account first. Ask Dr. Jose to reset it, or pick your own name below.</div>` : ""}
     ${su.edit ? "" : APP ? appStep1() : `<div class="g-step"><div class="lbl">1 · Your email</div><input id="suName" type="text" inputmode="email" placeholder="e.g. yourname@gmail.com" value="${esc(su.typed || "")}" autocomplete="email" autocapitalize="off" spellcheck="false" style="min-height:56px;font-size:18px;margin-top:8px"><p id="suMsg" class="note" style="margin:8px 0 0;font-size:14px;font-weight:600;color:${/^✓/.test(suMsg()) ? "var(--grn)" : /^🔒|No match/.test(suMsg()) ? "#ff7a82" : "var(--mute)"}">${esc(suMsg())}</p></div>`}
     <div class="g-step"><div class="lbl">${su.edit ? "" : "2 · "}Where do you work? <span class="note">Tick all that apply</span></div><div class="g-grid">${CLINICS.map(cl => `<button class="g-tile" data-c="${esc(cl)}" aria-pressed="${su.clinics.includes(cl)}" style="flex-direction:column;align-items:flex-start"><span style="display:flex;align-items:center;justify-content:center;width:100%;height:60px;background:#fff;border-radius:12px;padding:6px"><img src="${CLINIC_LOGO[cl]}" alt="" style="max-height:48px;max-width:100%"></span><span>${esc(cl.split(",")[0])}<small>${su.clinics.includes(cl) ? "✓ I work here" : esc(cl.split(",")[1] || "")}</small></span></button>`).join("")}</div></div>
@@ -1065,11 +1067,11 @@ function drawSetup() {
     ${OWNER && !su.edit ? '<p style="text-align:center;margin-top:14px"><button class="btn sm ghost" id="suOwner">I\'m Dr. Jose — just looking</button></p>' : ""}
     <p class="note" style="text-align:center;margin-top:12px">${UID ? (APP ? "Your records are saved only on this phone." : "Linked to the claude.ai account on this device.") : "Sign in to claude.ai to set up your account."}</p></div>`;
   su.drawn = 1;
-  if ($("suLink")) $("suLink").oninput = async e => {
-    const v = e.target.value; if (v.trim().length < 8) return;
-    const t = await window.MP_APP?.join?.(v);
-    if (!t) { su.badLink = 1; const m = $("suMsg"); if (m) m.textContent = "🔒 That isn't a REPORTS setup link — copy the whole link from Dr. Jose's message."; return; }
-    su.badLink = 0; su.hit = t; su.tid = t.id; su.clinics = [...t.clinics]; buzz(15); drawSetup();
+  if ($("suNew")) $("suNew").oninput = e => {
+    su.newName = e.target.value; const ok = normName(su.newName).length >= 3, prev = su.tid; su.tid = ok ? nameId(su.newName) : "";
+    const m = $("suMsg"); if (m) { m.textContent = ok ? "✓ Reports will show your name as " + drName(su.newName) : "Type your name as you want it on your reports."; m.style.color = ok ? "var(--hot,#67efd2)" : "var(--mute)"; }
+    const go = $("suGo"); if (go) go.disabled = !(su.tid && su.clinics.length);
+    if (ok !== !!prev) buzz(10);
   };
   if ($("suName")) $("suName").oninput = async e => {
     su.typed = e.target.value; await suMatch(); if (su.typed !== $("suName")?.value) return;
@@ -1087,6 +1089,11 @@ function drawSetup() {
 }
 async function saveClaim() {
   if (!db || !UID) return toast("Sign in to claude.ai first");
+  if (APP && !su.edit && !su.hit && su.tid && !S.team[su.tid]) {
+    const nm = drName(su.newName); if (!nm) return;
+    const nt = { id: su.tid, name: nm, clinic: su.clinics[0], clinics: [...su.clinics], role: "physio" };
+    try { await db.doc("team/" + nt.id).set(nt); S.team[nt.id] = nt; } catch (e) { return toast("Could not save: " + (e.message || e)); }
+  }
   const t = S.team[su.tid] || (su.hit?.id === su.tid ? su.hit : null); if (!t) return;
   const tb = takenBy(t.id); if (tb && tb !== UID) return toast("That account is already linked to another login");
   if (!su.edit) {

@@ -1,7 +1,7 @@
 /* REPORTS phone app — keeps the app working offline once it has been opened.
    Pages load fresh when online; everything else is served from the phone and refreshed in the background.
    Bump VERSION when files change so phones pick up the new copy. */
-const VERSION = "reports-v1";
+const VERSION = "reports-v2";
 const SHELL = ["./", "index.html", "local.js", "app.js", "pdf.js", "vibe.js", "tools.js", "manifest.webmanifest",
   "learn-feed.json", "library.json", "exercises.json", "logo.jpg", "reports.webp", "strip.webp", "growth-map.jpg",
   "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png",

@@ -13,12 +13,12 @@ No patient data is ever stored in this repository. This repo holds the app's cod
 
 1. **Turn it on once:** repo **Settings → Pages → Build and deployment → Source: Deploy from a branch → Branch: `main`, folder `/ (root)` → Save.** After a minute the app is at the link above.
 2. **Install on a phone:** open the link → Android Chrome: tap **Install** (or ⋮ → *Install app*); iPhone Safari: **Share → Add to Home Screen**. It opens with the REPORTS logo, full screen.
-3. **Log in:** each therapist opens their personal setup link and sets a 4–8 digit passcode. The passcode is asked again only after 3 minutes without use.
+3. **Log in:** everyone opens the same link, types their name, ticks their clinics and sets a 4–8 digit passcode. The passcode is asked again only after 3 minutes without use.
 4. **Backups:** records live only on that phone. 👤 → *This phone* → **Back up** saves a file; **Restore** brings it back on a new phone. The file holds patient records, so keep it private.
-5. **Who's who:** no staff names or emails are in this repo. Dr. Jose sends each therapist a personal setup link on WhatsApp (`…/REORTS/#join=CODE`); they open it once, or paste it on the setup screen, and set their passcode. Claude can make new links. On iPhone, a home-screen app keeps its own storage, so paste the link inside the installed app.
+5. **Who's who:** no staff names or emails are in this repo. Each therapist types their own name on their phone the first time; it stays on that phone. (Older personal links ending in `#join=…` still work.)
 6. **Updates:** push to `main`; phones pick up the new version the next time the app is opened online. When files change, bump `VERSION` in `sw.js`.
 
-Phone-app files: `local.js` (on-phone storage, setup links, install, backup — does nothing inside Claude), `sw.js` (offline), `manifest.webmanifest`, `icons/`.
+Phone-app files: `local.js` (on-phone storage, install, backup — does nothing inside Claude), `sw.js` (offline), `manifest.webmanifest`, `icons/`.
 
 ## What's inside
 
