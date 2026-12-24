@@ -197,8 +197,20 @@ $("pClinic").innerHTML = opt(CLINICS.map(c => [c, c]));
 $("pField").innerHTML = opt(Object.entries(FIELDS).map(([k, f]) => [k, f.name]));
 const clinicF = () => $("clinic").value;
 const me = () => (ID?.name || $("me").value || "").trim();
-$("nav").addEventListener("click", e => { const b = e.target.closest("button"); if (b) go(b.dataset.v, b.dataset.v === "growth" ? { sid: null } : {}); });
-const TOP = ["today", "growth", "patients", "reports", "tools", "library", "play"];
+$("nav").addEventListener("click",e=>{
+ const v=e.target.closest("button")?.dataset.v;
+ if(!v)return;
+ if(v==="tools")window.MPT?.reset();
+ go(v,v==="growth"?{sid:null,gtab:"feed"}:{});
+});
+document.addEventListener("click",e=>{
+ const v=e.target.closest("[data-open]")?.dataset.open;
+ if(!v)return;
+ if(v==="pal")return openPal();
+ go(v,v==="library"?{topic:null}:{});
+});
+$("account").addEventListener("click",e=>{if(e.target.closest("button:not([popovertarget])"))$("account").hidePopover()});
+const TOP=["today","points","growth","tools","patients","reports","library","play"];
 function go(view, extra = {}) {
   Object.assign(ui, { view }, extra);
   const top = TOP.includes(view) ? view : { patient: "patients", session: "today", report: "reports" }[view];
@@ -225,64 +237,73 @@ function header(title, sub, right = "") {
 function render() {
   document.querySelectorAll("#nav button").forEach(b => b.toggleAttribute("aria-current", false));
   const top = TOP.includes(ui.view) ? ui.view : { patient: "patients", session: "today", report: "reports" }[ui.view];
-  document.querySelector(`#nav button[data-v="${top}"]`)?.setAttribute("aria-current", "page");
+  const tab=({reports:"today",patients:"today",library:"growth",play:"growth"})[top]||top;
+  document.querySelector(`#nav button[data-v="${tab}"]`)?.setAttribute("aria-current", "page");
   const subm = Object.values(S.weeks).filter(w => w.status === "submitted").length;
   $("admCnt").hidden = !subm; $("admCnt").textContent = subm;
   drawSide(); if (ui.view !== "tools") stopTimer?.();
-  ({ today: vToday, patients: vPatients, patient: vPatient, session: vSession, reports: vReports, report: vReport, library: vLibrary, play: vPlay, tools: vTools, growth: vGrowth }[ui.view] || vToday)();
+  ({ today: vToday, points:vPoints, patients: vPatients, patient: vPatient, session: vSession, reports: vReports, report: vReport, library: vLibrary, play: vPlay, tools: vTools, growth: vGrowth }[ui.view] || vToday)();
 }
 
 /* ---------- TODAY ---------- */
 function greet() { const h = new Date().getHours(); return h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening"; }
 function myClinicPatients() { return plist().filter(p => p.active !== false && inClinic(p)); }
 function todayProgress() { const ps = myClinicPatients(), td = today(); const done = ps.filter(p => S.sessions[sessKey(p.id, td)]).length; return { ps, done, total: ps.length, pct: ps.length ? Math.round(done / ps.length * 100) : 100 }; }
-function vToday() {
-  const td = today(), mon = monday(td), pr = todayProgress(), ps = pr.ps;
-  const logged = ps.filter(p => S.sessions[sessKey(p.id, td)]?.attendance === "Present").length;
-  const wkPending = ps.filter(p => weekStats(p, mon).rec.length && !["submitted", "reviewed"].includes(wkStatus(p.id, mon))).length;
-  const first = (me() || "there").replace(/^dr\.?\s+/i, "") || "there";
-  const boost = todaysBoost(), fact = factOfDay(), st = streak();
-  $("main").innerHTML = `<div class="top"><div><p style="margin:0">${esc(new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" }))} · ${esc(clinicLabel())}</p><h1>${esc(greet())}, <span class="grad">${esc(first)}</span> 👋</h1></div><div class="row"><button class="btn red" id="addP">+ New patient</button><span id="sync" class="${ready ? "ok" : ""}"><i></i>${ready ? (db ? "Synced" : "Offline") : "Connecting…"}</span></div></div>
-  <div class="hero">
-    <div class="card rise" style="display:flex;gap:20px;align-items:center;flex-wrap:wrap">
-      <div class="ring" style="--p:${pr.total?pr.pct:0}"><b>${pr.done}/${pr.total}</b></div>
-      <div style="flex:1 1 220px"><h2 style="font-size:20px">${pr.total && pr.done >= pr.total ? "All records done today 🎉" : "Today's mission"}</h2><p class="note" style="margin:6px 0 10px">${pr.total ? (pr.done >= pr.total ? "Break zone is unlocked. You earned it." : `${pr.total - pr.done} session${pr.total - pr.done === 1 ? "" : "s"} left to record. Finish them to unlock the Break zone 🎮`) : "No active patients yet for this clinic."}</p>
-      <div class="row"><span class="pill a">🔥 ${st} day streak</span><span class="pill n">⚡ ${scoreOf(me()).total} pts this week</span>${wkPending ? `<span class="pill r">📝 ${wkPending} weekly report${wkPending === 1 ? "" : "s"} due</span>` : ""}</div>${(() => { const n = nextUnrecorded(); return n ? `<button class="btn red" id="nextB" data-n="${esc(n.id)}" style="margin-top:12px;min-height:50px">⚡ Record next: ${esc(pname(n))} →</button>` : ""; })()}</div>
-    </div>
-    <div class="card rise" style="background:radial-gradient(400px 200px at 100% 0%,rgba(255,59,71,.25),transparent 70%),var(--card);animation-delay:.08s"><div class="ch"><h3>⚡ Jose's daily boost</h3><button class="btn sm ghost" id="reBoost">Open</button></div><p style="font:700 19px/1.35 Sora,sans-serif;margin:0">${esc(boost.text)}</p><p class="note" style="margin:8px 0 0">— Dr. Syson Jose, MotionPlus Physio</p>${boost.zen ? `<p class="note" style="margin:10px 0 0;font-style:italic">☯ “${esc(boost.zen.q)}” — ${esc(boost.zen.by)}</p>` : ""}</div>
-  </div>
-  ${growthCard()}
-  <div class="qa">${[["pal", "⚡", "Search anything", "⌘K"], ["reports", "📝", "Weekly reports", wkPending ? wkPending + " due" : "All clear"], ["tools", "🧰", "Toolkit", "47 tools"], ["library", "📖", "Handbook", LIB.length + " guides"], ["play", "🎮", "Break zone", pr.total && pr.done < pr.total ? "🔒 Locked" : "Unlocked"]].map(([v, e, t, s]) => `<button class="qa-b" data-qa="${v}"><span>${e}</span><b>${t}</b><small>${s}</small></button>`).join("")}</div>
-  <div class="two"><div>
-    <div class="card rise" style="animation-delay:.12s"><div class="ch"><h2>Today's patients</h2><input id="tq" placeholder="🔎 Find a patient" style="max-width:240px" value="${esc(ui.pq)}"></div>
-    <p class="note" style="margin:-4px 0 6px">${ps.length} active · ${logged} seen today · ${pr.total - pr.done} to record</p>
-    <div class="list" id="tList"></div></div>
-  </div><div>
-    ${me() ? scoreCard(scoreOf(me())) : ""}
-    ${winsCard()}
-    ${me() ? badgeCard(me()) : ""}
-    ${fact ? `<div class="card fact rise" style="animation-delay:.16s"><div class="ch"><h3>🧠 Fact of the day</h3><span class="pill n">Learn Anywhere</span></div><b>${esc(fact.t)}</b><p style="margin:8px 0 10px;font-size:14.5px">${esc(fact.simple.split(/(?<=\.)\s/).slice(0, 2).join(" "))}</p><button class="btn sm cy" data-topic="${esc(fact.id)}">Read the guide →</button></div>` : ""}
-    <div class="card feed rise" style="animation-delay:.2s"><div class="ch"><h3>📣 Jose's feed</h3></div>
-      <div id="composer" hidden><select id="fKind" style="margin-bottom:8px"><option value="boost">⚡ Daily boost (pops up for the team)</option><option value="news">📣 Clinic news</option><option value="tip">💡 Clinical tip</option></select><textarea id="fText" placeholder="Say something to the team…"></textarea><div class="row" style="justify-content:flex-end;margin-top:8px"><button class="btn sm" id="fCancel">Cancel</button><button class="btn sm red" id="fSend">Share with team</button></div></div>
-      <div id="feedL">${feedHTML()}</div></div>
-  </div></div>`;
-  const draw = () => {
-    const q = ui.pq.toLowerCase();
-    const rows = ps.filter(p => !q || (p.name + " " + p.caseId + " " + p.diagnosis).toLowerCase().includes(q)).sort((a, b) => !!S.sessions[sessKey(a.id, td)] - !!S.sessions[sessKey(b.id, td)]);
-    $("tList").innerHTML = rows.length ? rows.map(p => {
-      const s = S.sessions[sessKey(p.id, td)]; const st2 = weekStats(p, mon);
-      const pill = s ? (s.attendance === "Present" ? '<span class="pill g">✓ Done</span>' : `<span class="pill r">${esc(s.attendance)}</span>`) : '<span class="pill a">To record</span>';
-      return `<div class="it">${avatar(p)}<div class="who"><b>${esc(pname(p))}</b><small>${esc(FIELDS[p.field].name)} · ${esc(p.diagnosis || "No diagnosis")} · week ${st2.att.length}/${st2.planned || "—"}</small></div>${(selClinics() || CLINICS).length > 1 ? clinicLogo(p.clinic, 24) : ""}${pill}${!s && prevSession(p.id, td) ? `<button class="btn cy sm" data-q="${esc(p.id)}" title="Copy last session's plan">⚡ Quick log</button>` : ""}<button class="btn ${s ? "" : "red"} sm" data-s="${esc(p.id)}">${s ? "Edit" : "Record"}</button><button class="btn ghost sm" data-p="${esc(p.id)}">Profile</button></div>`;
-    }).join("") : `<div class="empty">${ready ? "No patients here yet. Tap “+ New patient” to add one." : "Loading patients…"}</div>`;
-  };
+function vToday(){
+ const td=today(),mon=monday(td),pr=todayProgress(),ps=pr.ps;
+ const left=pr.total-pr.done, next=nextUnrecorded();
+ const due=ps.filter(p=>weekStats(p,mon).rec.length&&!["submitted","reviewed"].includes(wkStatus(p.id,mon))).length;
+ $("main").innerHTML=`<section class="daily">
+ <div class="titlebar"><div><small>${esc(new Date().toLocaleDateString("en-IN",{weekday:"long",day:"numeric",month:"short"}))}</small><h1>Daily Records</h1></div><button id="addP" class="btn red">+ New patient</button></div>
+ <div class="rounds"><div class="dial" style="--pc:${pr.total?pr.pct:0}%"><b>${pr.done}<small>/${pr.total}</small></b></div>
+ <div class="roundtext"><small>${esc(clinicLabel())}</small><h2>${!pr.total?"No active patients":left?left+" record"+(left===1?"":"s")+" left":"All records complete"}</h2>
+ ${next?`<button id="nextB" data-n="${esc(next.id)}">Record next · ${esc(pname(next))} →</button>`:'<button data-open="patients">View patients →</button>'}</div></div>
+ <div class="pair"><button data-open="patients">👥 Patients</button><button data-open="reports">📝 Weekly reports${due?`<b>${due}</b>`:""}</button></div>
+ <div class="ch"><h2>Today’s list</h2><span id="sync" class="${ready?"ok":""}"><i></i>${ready?(db?"Synced":"Offline"):"Connecting…"}</span></div>
+ <input id="tq" type="search" aria-label="Search patients" placeholder="🔎  Name, case ID or diagnosis" value="${esc(ui.pq)}">
+ <div class="filterbar">${["All","Pending","Done"].map((t,i)=>`<button aria-pressed="${(ui.filterDay||0)===i}" data-filter="${i}">${t} ${[pr.total,left,pr.done][i]}</button>`).join("")}</div>
+ <div id="tList" class="daylist"></div></section>`;
+ const draw=()=>{
+  const q=ui.pq.trim().toLowerCase();
+  const rows=ps.filter(p=>{
+   const logged=!!S.sessions[sessKey(p.id,td)];
+   return (!ui.filterDay||ui.filterDay===(logged?2:1))&&(!q||[p.name,p.caseId,p.diagnosis].join(" ").toLowerCase().includes(q));
+  }).sort((a,b)=>!!S.sessions[sessKey(a.id,td)]-!!S.sessions[sessKey(b.id,td)]);
+  $("tList").innerHTML=rows.map(p=>{
+   const s=S.sessions[sessKey(p.id,td)],id=esc(p.id);
+   return `<div class="caseRow"><button class="person" data-p="${id}" aria-label="View profile for ${esc(pname(p))}">${avatar(p)}<span><b>${esc(pname(p))}</b><small>${esc(p.diagnosis||FIELDS[p.field].name)}</small><small class="${s?"complete":"pending"}">${s?esc(s.attendance==="Present"?"Recorded":s.attendance||"Recorded"):"Pending"} · ${esc((p.clinic||"").split(",")[0])}</small></span></button>
+   <div><button class="btn sm ${s?"ghost":"red"}" data-s="${id}">${s?"Edit":"Record"}</button>${!s&&prevSession(p.id,td)?`<button class="quickDay" data-q="${id}">Quick log</button>`:""}</div></div>`;
+  }).join("")||`<p class="empty">${!ready?"Loading…":!ps.length?"Add a patient to start recording.":q?"No matching patients.":ui.filterDay===1?"All records complete.":"No completed records yet."}</p>`;
+ };
+ $("main").querySelectorAll("[data-filter]").forEach(b=>b.onclick=()=>{
+  ui.filterDay=Number(b.dataset.filter);
+  $("main").querySelectorAll("[data-filter]").forEach(el=>el.setAttribute("aria-pressed",String(b===el)));draw();
+ });
   draw();
   $("tq").addEventListener("input", e => { ui.pq = e.target.value; draw(); });
   $("tList").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; if (b.dataset.q) return quickLog(b.dataset.q); if (b.dataset.s) openSession(b.dataset.s, today()); if (b.dataset.p) go("patient", { pid: b.dataset.p }); });
   $("addP").addEventListener("click", () => openPatient(null));
   if ($("nextB")) $("nextB").onclick = () => quickLog($("nextB").dataset.n);
-  document.querySelectorAll("[data-qa]").forEach(b => b.onclick = () => { const v = b.dataset.qa; if (v === "pal") openPal(); else { if (v === "tools") window.MPT?.reset(); go(v); } });
-  $("reBoost").onclick = () => showBoost(true);
-  bindGuide(); bindFeed(); bindGrowth();
+}
+function vPoints(){
+ const now=today(), start=now.slice(0,8)+"01", current=monday(now);
+ const weeks=[];
+ // Use whole scoring weeks so capped awards are counted only once.
+ for(let d=start;d<=now;d=addDays(d,1)){
+  if(d===monday(d)) weeks.push({date:d,score:scoreOf(me(),d)});
+ }
+ const sum=k=>weeks.reduce((acc,w)=>acc+w.score.pillars[k],0);
+ const total=weeks.reduce((acc,w)=>acc+w.score.total,0);
+ const peak=Math.max(1,...PILLARS.map(([k])=>sum(k)));
+ $("main").innerHTML=`<section class="pointsPage"><div class="titlebar"><div><small>${esc(new Date().toLocaleDateString("en-IN",{month:"long",year:"numeric"}))}</small><h1>Monthly Points</h1></div></div>
+ <div class="rounds month"><div><small>Month to date</small><h1>${total} <small>pts</small></h1></div><div><small>This week</small><h2>${scoreOf(me()).total} pts</h2></div></div>
+ <p class="note">Weeks count towards the month of their Monday. The current week is still in progress.</p>
+ <div class="card"><h2>Points by activity</h2>
+ ${PILLARS.map(([k,label,,c])=>`<div class="activity"><span>${label}</span><b>${sum(k)}</b><div><i style="width:${sum(k)/peak*100}%;background:${c}"></i></div></div>`).join("")}</div>
+ <button id="photoMonth" class="btn" style="width:100%">Learning achievement photo →</button><h2>Weekly breakdown</h2>
+ ${weeks.reverse().map(({date,score})=>`<details class="weekitem"><summary>${esc(short(date))} – ${esc(short(addDays(date,6)))} ${date===current?"· Current":""}<b>${score.total} pts</b></summary>${scoreCard(score)}</details>`).join("")||'<p class="note">The first scoring week starts on Monday.</p>'}
+ ${me()?badgeCard(me()):""}${winsCard()}</section>`;
+ $("photoMonth").onclick=openAch;
 }
 /* ---------- PATIENTS ---------- */
 function vPatients() {
@@ -783,7 +804,7 @@ const team = () => Object.values(S.team).sort((a, b) => (a.name || "").localeCom
 const isAdmin = () => false; /* admin tools live in the separate admin app */
 const attKey = (d, n) => d + "_" + String(n || "").toLowerCase().replace(/[^a-z0-9]+/g, "-");
 const myAtt = (d = today()) => S.att[attKey(d, me())];
-function streak() { let n = 0, d = today(); if (!myAtt(d)) d = addDays(d, -1); for (let i = 0; i < 90; i++) { if (parse(d).getDay() === 0) { d = addDays(d, -1); continue; } if (S.att[attKey(d, me())]) { n++; d = addDays(d, -1); } else break; } return n; }
+function streak(end=today()) { let n = 0, d = end; if (!myAtt(d)) d = addDays(d, -1); for (let i = 0; i < 90; i++) { if (parse(d).getDay() === 0) { d = addDays(d, -1); continue; } if (S.att[attKey(d, me())]) { n++; d = addDays(d, -1); } else break; } return n; }
 /* MotionPlus Score — weekly points from five pillars, not patient count */
 const SHIFT = { default: "09:30" }; /* clinic start times; Jose can set per clinic */
 const shiftOf = c => SHIFT[c] || SHIFT.default;
@@ -811,7 +832,7 @@ function scoreOf(name, mon = monday(today())) {
   const present = days.filter(d => S.att[attKey(d, name)]).length;
   const sameDay = mine.filter(s => (s.updatedAt || "").slice(0, 10) === s.date || !s.updatedAt).length;
   const repOnTime = Object.values(S.weeks).filter(w => w.week === mon && (w.submittedBy || "").toLowerCase() === n && w.submittedAt && w.submittedAt.slice(0, 10) <= addDays(mon, 6)).length;
-  const regular = present * 8 + Math.min(30, sameDay * 2) + repOnTime * 10 + (streak() >= 6 ? 15 : 0);
+  const regular = present * 8 + Math.min(30, sameDay * 2) + repOnTime * 10 + (streak(mon===monday(today())?today():addDays(mon,5)) >= 6 ? 15 : 0);
   /* 4 · hands-on therapy time (session minutes, not hours in the building) */
   const therapyMin = seen.reduce((a, s) => a + (Number(s.duration) || 0), 0);
   const hoursIn = days.reduce((a, d) => { const x = S.att[attKey(d, name)]; return a + (x?.inAt && x?.outAt ? (new Date(x.outAt) - new Date(x.inAt)) / 6e4 : 0); }, 0);
@@ -1320,7 +1341,7 @@ function winsCard() {
 }
 
 /* ---------- clinical toolkit (tools.js) ---------- */
-function vTools() { if (window.MPT) window.MPT.render($("main"), header); else $("main").innerHTML = header("Toolkit 🧰", "Loading…"); }
+function vTools() { if (window.MPT) window.MPT.render($("main"), (title,sub,right)=>header(title==="Toolkit 🧰"?"Tools":title,sub,right)); else $("main").innerHTML = header("Toolkit 🧰", "Loading…"); }
 function stopTimer() { window.MPT?.stop(); }
 async function copyText(t) { try { await navigator.clipboard.writeText(t); toast("Copied ✅"); } catch { toast("Copy was blocked by the browser"); } }
 
@@ -1338,8 +1359,8 @@ function quickLog(pid) {
 let PAL = null, PALI = 0;
 function palItems(q) {
   q = q.toLowerCase().trim(); const has2 = s => !q || s.toLowerCase().includes(q), out = [];
-  const nav = [["🏠", "Home", () => go("today")], ["👥", "Patients", () => go("patients")], ["📝", "Weekly reports", () => go("reports")], ["🧰", "Toolkit", () => { window.MPT?.reset(); go("tools"); }], ["📖", "Handbook", () => go("library", { libTab: "guide", topic: null })], ["🏋️", "Exercise library", () => go("library", { libTab: "ex" })], ["🎮", "Break zone", () => go("play")], ["➕", "New patient", () => openPatient(null)], ["🙈", HIDE ? "Show patient names" : "Hide patient names", () => { HIDE = !HIDE; store.set("mp.hide", HIDE); render(); }]];
-  nav.splice(1, 0, ["📸", "My achievement photo", () => openAch()], ["🌱", "Jose’s Field Notes — today's story", () => go("growth", { sid: (gToday() || gLatest())?.d || null, gtab: "feed" })], ["📰", "Jose’s Field Notes feed", () => go("growth", { sid: null, gtab: "feed" })], ["🗺️", "Knowledge map — future of physio", () => go("growth", { sid: null, gtab: "map" })]);
+  const nav = [["🏠", "Daily Records", () => go("today")], ["📊", "Monthly Points", () => go("points")], ["👥", "Patients", () => go("patients")], ["📝", "Weekly reports", () => go("reports")], ["🧰", "Toolkit", () => { window.MPT?.reset(); go("tools"); }], ["📖", "Handbook", () => go("library", { libTab: "guide", topic: null })], ["🏋️", "Exercise library", () => go("library", { libTab: "ex" })], ["🎮", "Break zone", () => go("play")], ["➕", "New patient", () => openPatient(null)], ["🙈", HIDE ? "Show patient names" : "Hide patient names", () => { HIDE = !HIDE; store.set("mp.hide", HIDE); render(); }]];
+  nav.splice(2, 0, ["📸", "My achievement photo", () => openAch()], ["🌱", "Jose’s Field Notes — today's story", () => go("growth", { sid: (gToday() || gLatest())?.d || null, gtab: "feed" })], ["📰", "Jose’s Field Notes feed", () => go("growth", { sid: null, gtab: "feed" })], ["🗺️", "Knowledge map — future of physio", () => go("growth", { sid: null, gtab: "map" })]);
   const n = nextUnrecorded(); if (n) nav.unshift(["⚡", `Record next: ${pname(n)}`, () => quickLog(n.id)]);
   const a = myAtt(); if (a && !a.out) nav.push(["👋", "Check out for today", checkOut]); else if (!a && ID && !ID.owner) nav.push(["✅", "Check in", () => openGate()]);
   nav.filter(x => has2(x[1])).forEach(x => out.push({ g: "Go", e: x[0], t: x[1], run: x[2] }));
@@ -1502,10 +1523,18 @@ function vGrowth() {
   if (!MOT) { $("main").innerHTML = header("Jose’s Field Notes", "Loading…"); return; }
   if (ui.sid) return gRead(gPost(ui.sid));
   const tab = ui.gtab === "map" ? "map" : "feed", m = gMine();
-  $("main").innerHTML = header("Jose’s Field Notes", "A new story every day · a fresh drop every Friday") +
-    `<div class="gtabs" role="tablist"><button role="tab" aria-selected="${tab === "feed"}" data-gt="feed">📰 Feed</button><button role="tab" aria-selected="${tab === "map"}" data-gt="map">🗺️ Knowledge map</button></div>` +
-    `<div class="row" style="margin:0 0 6px"><span class="pill">📖 ${m.read.length} read</span><span class="pill n">❔ ${Object.values(m.quiz).filter(q => q.ok).length} quizzes right</span><span class="pill a">🎯 ${m.dares.length} challenges</span><span class="pill g">💡 ${m.notes.length} learnings shared</span><button class="btn sm red" data-ach style="margin-left:auto">📸 My achievement photo</button></div>${learningMeter()}` +
-    (tab === "map" ? gMapHTML() : gFeedHTML());
+  const fact=factOfDay();
+  $("main").innerHTML = `<section class="learnPage"><div class="titlebar"><h1>Learning</h1><button class="btn" id="reBoost">Daily boost</button></div>
+  <div class="pair"><button data-open="library">📖 Handbook</button><button data-open="play">🎮 Break zone</button></div>
+  <div class="gtabs" role="tablist"><button role="tab" aria-selected="${tab==="feed"}" data-gt="feed">Field Notes</button><button role="tab" aria-selected="${tab==="map"}" data-gt="map">Knowledge map</button></div>
+  ${tab==="map"?gMapHTML():growthCard()+gFeedHTML()}
+      ${fact ? `<div class="card fact rise" style="animation-delay:.16s"><div class="ch"><h3>🧠 Fact of the day</h3><span class="pill n">Learn Anywhere</span></div><b>${esc(fact.t)}</b><p style="margin:8px 0 10px;font-size:14.5px">${esc(fact.simple.split(/(?<=\.)\s/).slice(0, 2).join(" "))}</p><button class="btn sm cy" data-topic="${esc(fact.id)}">Read the guide →</button></div>` : ""}
+    <div class="card feed rise" style="animation-delay:.2s"><div class="ch"><h3>📣 Jose's feed</h3></div>
+      <div id="composer" hidden><select id="fKind" style="margin-bottom:8px"><option value="boost">⚡ Daily boost (pops up for the team)</option><option value="news">📣 Clinic news</option><option value="tip">💡 Clinical tip</option></select><textarea id="fText" placeholder="Say something to the team…"></textarea><div class="row" style="justify-content:flex-end;margin-top:8px"><button class="btn sm" id="fCancel">Cancel</button><button class="btn sm red" id="fSend">Share with team</button></div></div>
+      <div id="feedL">${feedHTML()}</div></div>
+</section>`;
+  $("reBoost").onclick=()=>showBoost(true);
+  bindGuide();bindFeed();
   document.querySelectorAll("[data-gt]").forEach(b => b.onclick = () => go("growth", { gtab: b.dataset.gt, sid: null }));
   bindGrowth();
 }
