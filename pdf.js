@@ -177,21 +177,27 @@ function footers(doc) {
   const n = doc.getNumberOfPages();
   for (let i = 1; i <= n; i++) { doc.setPage(i); doc.setDrawColor(...LINE); doc.line(14, 284, 196, 284); doc.setFont("helvetica", "normal"); doc.setFontSize(7.5); doc.setTextColor(...MUTE); doc.text("MotionPlus Physio  |  Confidential patient record", 14, 289); doc.text(`Page ${i} of ${n}`, 196, 289, { align: "right" }); }
 }
+async function packet(pids,mon){
+    const M=window.MP;
+    if(!pids.length)throw new Error("No final reports selected");
+    await loadLib(); const logo = await loadLogo(), clogos = await loadClinicLogos();
+    const doc = new window.jspdf.jsPDF({ unit: "mm", format: "a4" });
+    pids.forEach((id, i) => { if (i) doc.addPage(); build(doc, M.S.patients[id], mon, logo, clogos); });
+    footers(doc);
+    const blob = doc.output("blob");  pids.forEach(id => M.audit?.("export-pdf", id));
+    return blob;
+}
 async function download(pids, mon) {
   const M = window.MP;
   if (!pids.length) return M.toast("Nothing to export");
   try {
     M.toast("Preparing PDF…");
-    await loadLib(); const logo = await loadLogo(), clogos = await loadClinicLogos();
-    const doc = new window.jspdf.jsPDF({ unit: "mm", format: "a4" });
-    pids.forEach((id, i) => { if (i) doc.addPage(); build(doc, M.S.patients[id], mon, logo, clogos); });
-    footers(doc);
-    const blob = doc.output("blob"); window._lastPdf = blob; pids.forEach(id => M.audit?.("export-pdf", id));
+    const blob=await packet(pids,mon);
     const p = M.S.patients[pids[0]];
     const name = (pids.length > 1 ? `MotionPlus weekly reports ${mon}` : `MotionPlus report ${p.caseId ? "Case " + p.caseId : (p.name || "").split(/\s+/).map(w => w[0]).join("")} ${mon}`).replace(/[^\p{L}\p{N} ._-]/gu, "").trim() + ".pdf";
     if (!M.dl) return M.toast("Downloads aren't available in this view — open the app on claude.ai");
     await M.dl.save({ filename: name, data: blob }); M.toast("PDF downloaded");
   } catch (e) { M.toast(e?.code === "declined" ? "Download cancelled" : "PDF failed: " + (e?.message || e)); }
 }
-window.MPPDF = { download };
+window.MPPDF = { download, packet };
 })();

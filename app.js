@@ -22,7 +22,7 @@ const CLINIC_LOGO = { "MotionPlus Rehab, Shimoga": "logos/motionrehab.jpg", "Uni
 const clinicLogo = (c, h = 22) => CLINIC_LOGO[c] ? `<img src="${CLINIC_LOGO[c]}" alt="${esc(c.split(",")[0])}" style="height:${h}px;width:auto;background:#fff;border-radius:6px;padding:2px 4px;vertical-align:middle">` : "";
 const STATUS = ["Improvement", "No change", "Regression"];
 const ATT = ["Present", "Absent", "Cancelled"];
-const RSTAT = { none: ["Not started", ""], draft: ["Draft", "a"], submitted: ["Submitted", "n"], reviewed: ["Reviewed", "g"] };
+const RSTAT = { none: ["Not started", ""], draft: ["Draft", "a"], submitted: ["Finalised", "n"], reviewed: ["Reviewed", "g"] };
 
 /* ---------- helpers ---------- */
 const $ = i => document.getElementById(i);
@@ -245,7 +245,7 @@ function vToday() {
   $("main").innerHTML = `<div class="top"><div><p style="margin:0">${esc(new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" }))} · ${esc(clinicLabel())}</p><h1>${esc(greet())}, <span class="grad">${esc(first)}</span> 👋</h1></div><div class="row"><button class="btn red" id="addP">+ New patient</button><span id="sync" class="${ready ? "ok" : ""}"><i></i>${ready ? (db ? "Synced" : "Offline") : "Connecting…"}</span></div></div>
   <div class="hero">
     <div class="card rise" style="display:flex;gap:20px;align-items:center;flex-wrap:wrap">
-      <div class="ring" style="--p:${pr.pct}"><b>${pr.done}/${pr.total}</b></div>
+      <div class="ring" style="--p:${pr.total?pr.pct:0}"><b>${pr.done}/${pr.total}</b></div>
       <div style="flex:1 1 220px"><h2 style="font-size:20px">${pr.total && pr.done >= pr.total ? "All records done today 🎉" : "Today's mission"}</h2><p class="note" style="margin:6px 0 10px">${pr.total ? (pr.done >= pr.total ? "Break zone is unlocked. You earned it." : `${pr.total - pr.done} session${pr.total - pr.done === 1 ? "" : "s"} left to record. Finish them to unlock the Break zone 🎮`) : "No active patients yet for this clinic."}</p>
       <div class="row"><span class="pill a">🔥 ${st} day streak</span><span class="pill n">⚡ ${scoreOf(me()).total} pts this week</span>${wkPending ? `<span class="pill r">📝 ${wkPending} weekly report${wkPending === 1 ? "" : "s"} due</span>` : ""}</div>${(() => { const n = nextUnrecorded(); return n ? `<button class="btn red" id="nextB" data-n="${esc(n.id)}" style="margin-top:12px;min-height:50px">⚡ Record next: ${esc(pname(n))} →</button>` : ""; })()}</div>
     </div>
@@ -499,13 +499,68 @@ async function saveSession(next) {
 /* ---------- WEEKLY REPORTS (therapist) ---------- */
 function weekPicker() { return `<div class="row"><button class="btn ghost sm" id="wPrev" aria-label="Previous week">‹</button><b style="min-width:180px;text-align:center">${esc(short(ui.week))} – ${esc(nice(addDays(ui.week, 5)))}</b><button class="btn ghost sm" id="wNext" aria-label="Next week">›</button></div>`; }
 function bindWeek() { $("wPrev").onclick = () => { ui.week = addDays(ui.week, -7); render(); }; $("wNext").onclick = () => { ui.week = addDays(ui.week, 7); render(); }; }
+function handoff(rows,mon){
+ const launch=$("pack"), available=rows.filter(r=>["submitted","reviewed"].includes(r.rs));
+ launch.disabled=!available.length;
+ launch.onclick=()=>{
+  const d=document.createElement("dialog");d.className="dispatch";
+  const clinics=[...new Set(available.map(r=>r.p.clinic))];
+  d.innerHTML=`<div class="ch"><h2>Weekly handoff</h2><button class="btn" id="exitPack">Close</button></div>
+  <p>${esc(nice(mon))} – ${esc(nice(addDays(mon,5)))} · Admin only</p>
+  <label>Clinic<select id="destination">${clinics.map((c,i)=>`<option value="${i}">${esc(c||"Clinic unassigned")}</option>`).join("")}</select></label>
+  <div id="recipientList"></div>
+  <p class="note">Select only authorised records. Check the PDF and the admin chat before sending. WhatsApp requires your final tap.</p>
+  <button class="btn red" id="makePack">Prepare PDF</button><div id="resultPack" role="status"></div>`;
+  document.body.append(d); d.showModal();
+  let url, generation=0;
+  const reset=()=>{generation++;if(url)URL.revokeObjectURL(url);url=null;$("resultPack").innerHTML="";$("makePack").disabled=false;};
+  d.onclose=()=>{reset();d.remove()};
+  $("exitPack").onclick=()=>d.close();
+  const list=$("recipientList");
+  function populate(){
+   reset();
+   list.innerHTML='<label><input type="checkbox" id="allPack"> Select all final reports in this clinic</label>'+available.map(({p},i)=>p.clinic===clinics[+$("destination").value]?`<label><input type="checkbox" data-case="${i}"> ${esc(pname(p))}</label>`:"").join("");
+  }
+  $("destination").onchange=populate;populate();
+  list.onchange=e=>{reset();const all=[...list.querySelectorAll("[data-case]")];if(e.target.id==="allPack")all.forEach(a=>a.checked=e.target.checked);$("allPack").checked=all.every(a=>a.checked)};
+  $("makePack").onclick=async()=>{
+   reset();const version=generation, result=$("resultPack");
+   const chosen=[...list.querySelectorAll("[data-case]:checked")].map(b=>available[+b.dataset.case].p);
+   if(!chosen.length){result.textContent="Choose at least one report.";return}
+   const valid=()=>chosen.every(p=>["submitted","reviewed"].includes(wkStatus(p.id,mon))&&S.patients[p.id]?.clinic===p.clinic&&canSee(S.patients[p.id]));
+   if(!valid()){result.textContent="Reports changed. Close and reopen the list.";return}
+   $("makePack").disabled=true;result.textContent="Creating your packet…";
+   try{
+    const blob=await window.MPPDF.packet(chosen.map(p=>p.id),mon);
+    if(version!==generation)return;
+    const name="REPORTS-"+mon+".pdf",file=new File([blob],name,{type:"application/pdf"});
+    url=URL.createObjectURL(blob);
+    result.innerHTML=`<p>${chosen.length} report(s) · ${Math.ceil(blob.size/1024)} KB</p>
+     <div class="row"><a class="btn" target="_blank" rel="noopener" href="${url}">Preview PDF</a><button class="btn" id="savePacket">Download PDF</button></div>
+     <label><input type="checkbox" id="approvePack"> I checked the report list and PDF for this admin.</label>
+     <button class="btn red" id="sendPacket" disabled>Share via WhatsApp</button>
+     <p class="note" id="sendHelp">Choose WhatsApp, then the verified admin contact. If file sharing is unavailable, download and attach the PDF manually in WhatsApp.</p>`;
+    $("savePacket").onclick=async()=>{try{if(window.MP.dl)await window.MP.dl.save({filename:name,data:blob});else{const a=document.createElement("a");a.href=url;a.download=name;a.click()}}catch{$("sendHelp").textContent="Download cancelled or unavailable. Try Preview PDF."}};
+    const native=navigator.share&&navigator.canShare?.({files:[file]});
+    const send=$("sendPacket");
+    if(!native)send.textContent="Open WhatsApp · attach manually";
+    $("approvePack").onchange=e=>send.disabled=!e.target.checked;
+    send.onclick=async()=>{
+     if(!valid()){reset();return}
+     if(!native){window.open("https://web.whatsapp.com/","_blank","noopener,noreferrer");return}
+     try{await navigator.share({files:[file]})}catch(e){if(d.open)$("sendHelp").textContent=e.name==="AbortError"?"Sharing cancelled.":"Download the PDF and attach it in WhatsApp."}
+    };
+   }catch(e){if(version===generation){result.textContent="Could not prepare PDF. "+e.message;$("makePack").disabled=false}}
+  };
+ };
+}
 function vReports() {
   const ps = plist().filter(p => inClinic(p) && (p.active !== false || weekStats(p, ui.week).rec.length));
   const rows = ps.map(p => ({ p, st: weekStats(p, ui.week), rs: wkStatus(p.id, ui.week) })).filter(r => r.st.rec.length || r.rs !== "none");
-  $("main").innerHTML = header("Weekly reports", "Write each patient's weekly notes and submit them to admin", weekPicker()) +
-  `<div class="kpis"><div class="kpi"><span>Patients seen this week</span><b>${rows.length}</b></div><div class="kpi"><span>Not started</span><b>${rows.filter(r => r.rs === "none").length}</b></div><div class="kpi"><span>Drafts</span><b>${rows.filter(r => r.rs === "draft").length}</b></div><div class="kpi"><span>Submitted / reviewed</span><b>${rows.filter(r => ["submitted", "reviewed"].includes(r.rs)).length}</b></div></div>
-  <div class="card"><div class="list" id="rList">${rows.length ? rows.map(({ p, st, rs }) => `<div class="it">${avatar(p)}<div class="who"><b>${esc(pname(p))}</b><small>${esc(FIELDS[p.field].name)} · ${st.att.length}/${st.planned} sessions · ${esc(p.therapist || "")}</small></div>${overallPill(st.overall)}${statusPill(rs)}<button class="btn ${rs === "none" || rs === "draft" ? "red" : "ghost"} sm" data-r="${esc(p.id)}">${rs === "none" ? "Write report" : rs === "draft" ? "Continue" : "View"}</button></div>`).join("") : `<div class="empty">${ready ? "No sessions recorded in this week yet." : "Loading…"}</div>`}</div></div>`;
-  bindWeek();
+  $("main").innerHTML = header("Weekly reports", "Write each patient's weekly notes and finalise them before sharing the PDF", weekPicker()) +
+  `<div class="kpis"><div class="kpi"><span>Patients seen this week</span><b>${rows.length}</b></div><div class="kpi"><span>Not started</span><b>${rows.filter(r => r.rs === "none").length}</b></div><div class="kpi"><span>Drafts</span><b>${rows.filter(r => r.rs === "draft").length}</b></div><div class="kpi"><span>Finalised / reviewed</span><b>${rows.filter(r => ["submitted", "reviewed"].includes(r.rs)).length}</b></div></div>
+  <div class="handoff"><div><b>Weekly PDF → WhatsApp</b><div class="note">Final reports only · One clinic per packet · Check regional-language text in preview</div></div><button id="pack" class="btn red">Prepare for admin</button></div>  <div class="card"><div class="list" id="rList">${rows.length ? rows.map(({ p, st, rs }) => `<div class="it">${avatar(p)}<div class="who"><b>${esc(pname(p))}</b><small>${esc(FIELDS[p.field].name)} · ${st.att.length}/${st.planned} sessions · ${esc(p.therapist || "")}</small></div>${overallPill(st.overall)}${statusPill(rs)}<button class="btn ${rs === "none" || rs === "draft" ? "red" : "ghost"} sm" data-r="${esc(p.id)}">${rs === "none" ? "Write report" : rs === "draft" ? "Continue" : "View"}</button></div>`).join("") : `<div class="empty">${ready ? "No sessions recorded in this week yet." : "Loading…"}</div>`}</div></div>`;
+  bindWeek();handoff(rows,ui.week);
   $("rList").onclick = e => { const b = e.target.closest("[data-r]"); if (b) openReport(b.dataset.r, ui.week); };
 }
 function openReport(pid, mon, from) {
@@ -536,7 +591,7 @@ function vReport() {
      <div class="sec">Home exercise programme</div>
      ${adminMode ? "" : `<div class="row"><div class="picker" style="flex:1 1 260px"><input id="hepQ" placeholder="Add from exercise library…" autocomplete="off"><div class="drop" id="hepDrop" hidden></div></div><button class="btn ghost" id="hepWeek">Add this week's exercises</button><button class="btn ghost" id="hepAdd">+ Custom</button></div>`}
      <div class="scroll" style="margin-top:10px"><table class="ex"><thead><tr><th style="min-width:180px">Exercise</th><th>Sets</th><th>Reps</th><th>Hold s</th><th>Frequency</th><th style="min-width:170px">Instructions / precautions</th><th></th></tr></thead><tbody>${wdraft.hep.length ? wdraft.hep.map((x, i) => `<tr>${["name", "sets", "reps", "hold", "freq", "instr"].map(k => `<td><input data-h="${i}" data-k="${k}" value="${esc(x[k])}" aria-label="${k}"${["sets", "reps", "hold"].includes(k) ? ' style="width:60px"' : k === "freq" ? ' style="width:100px"' : ""}${adminMode ? " readonly" : ""}></td>`).join("")}<td>${adminMode ? "" : `<button class="btn ghost sm" data-rmh="${i}" aria-label="Remove">×</button>`}</td></tr>`).join("") : '<tr><td colspan="7" class="note">No home exercises yet.</td></tr>'}</tbody></table></div>
-     ${adminMode ? "" : `<div class="row" style="margin-top:16px;justify-content:flex-end"><button class="btn ghost" id="wDraft"${db ? "" : " disabled"}>Save draft</button><button class="btn red" id="wSubmit"${db ? "" : " disabled"}>${rs === "submitted" || rs === "reviewed" ? "Re-submit to admin" : "Submit to admin"}</button></div>`}
+     ${adminMode ? "" : `<div class="row" style="margin-top:16px;justify-content:flex-end"><button class="btn ghost" id="wDraft"${db ? "" : " disabled"}>Save draft</button><button class="btn red" id="wSubmit"${db ? "" : " disabled"}>${rs === "submitted" || rs === "reviewed" ? "Update final report" : "Finalise for PDF"}</button></div>`}
    </div>
    ${adminMode || w.adminNote ? `<div class="card" style="border-left:4px solid var(--navy)"><div class="ch"><h2>Admin review</h2>${w.reviewedBy ? `<span class="note">Reviewed by ${esc(w.reviewedBy)} · ${esc(short((w.reviewedAt || "").slice(0, 10)))}</span>` : ""}</div>${adminMode ? `<div class="f"><label for="aNote">Admin comments for the therapist</label><textarea id="aNote">${esc(wdraft.adminNote)}</textarea></div><div class="row" style="margin-top:12px;justify-content:flex-end"><button class="btn red" id="aRev"${db ? "" : " disabled"}>Mark reviewed</button></div>` : `<p style="margin:0">${esc(w.adminNote)}</p>`}</div>` : ""}
   </div><div>${guideCard(p, t, st)}
@@ -559,8 +614,8 @@ function vReport() {
     if (t.id === "wDraft" || t.id === "wSubmit") {
       const sub = t.id === "wSubmit";
       const doc = { ...(S.weeks[p.id + "_" + mon] || {}), patientId: p.id, week: mon, clinic: p.clinic, field: p.field, therapist: me() || p.therapist || "", ...wdraft, hep: wdraft.hep.filter(x => (x.name || "").trim()) };
-      if (sub) { doc.status = "submitted"; doc.submittedBy = me() || p.therapist || ""; doc.submittedAt = new Date().toISOString(); } else if (!["submitted", "reviewed"].includes(doc.status)) doc.status = "draft";
-      try { await db.doc("weeks/" + p.id + "_" + mon).set(doc); S.weeks[p.id + "_" + mon] = doc; toast(sub ? "Report submitted to admin 🚀" : "Draft saved"); if (sub) { window.VIBE?.confetti(120); buzz([30, 40, 30]); } render(); }
+      if (sub) { doc.status = "submitted"; doc.submittedBy = me() || p.therapist || ""; doc.submittedAt = new Date().toISOString(); } else {doc.status="draft";delete doc.submittedAt;delete doc.submittedBy;}
+      try { await db.doc("weeks/" + p.id + "_" + mon).set(doc); S.weeks[p.id + "_" + mon] = doc; toast(sub ? "Finalised · Use Weekly reports to share your PDF" : "Draft saved"); if (sub) { window.VIBE?.confetti(120); buzz([30, 40, 30]); } render(); }
       catch (err) { toast("Could not save: " + (err.message || err)); }
     }
   };
@@ -763,11 +818,11 @@ function scoreOf(name, mon = monday(today())) {
   const extraMin = Math.max(0, therapyMin - present * 300);
   const therapy = Math.round(therapyMin / 15) + Math.round(extraMin / 10);
   /* 5 · learning: Break zone games, capped so play never outweighs patient care */
-  const learn = Math.min(30, Math.round(Object.values(S.scores).filter(x => x.week === mon && (x.name || "").toLowerCase() === n).reduce((a, x) => a + (x.xp || 0), 0) / 5) + growPts(name, mon));
+  const learn = Math.min(70,growPts(name,mon)) + Math.min(30, Math.round(Object.values(S.scores).filter(x => x.week === mon && (x.name || "").toLowerCase() === n).reduce((a, x) => a + (x.xp || 0), 0) / 5));
   const pillars = { improve, punctual, regular, therapy, learn };
   return { total: improve + punctual + regular + therapy + learn, pillars, imp, onTime, late, present, therapyMin, hoursIn: Math.round(hoursIn), sameDay, repOnTime };
 }
-const PILLARS = [["improve", "Patient improvement", "Outcome gains, goals, pain down", "var(--grn)"], ["punctual", "Punctuality", "On-time check-ins", "var(--cy)"], ["regular", "Regularity", "Days present, same-day records, reports on time", "var(--yel)"], ["therapy", "Hands-on therapy time", "Session minutes delivered, not hours in clinic", "var(--red)"], ["learn", "Learning", "Learn & Share quizzes, challenges, shared takeaways + games (capped)", "var(--vi)"]];
+const PILLARS = [["improve", "Patient improvement", "Outcome gains, goals, pain down", "var(--grn)"], ["punctual", "Punctuality", "On-time check-ins", "var(--cy)"], ["regular", "Regularity", "Days present, same-day records, reports on time", "var(--yel)"], ["therapy", "Hands-on therapy time", "Session minutes delivered, not hours in clinic", "var(--red)"], ["learn", "Learning", "Stories, quizzes & challenges (70) + games (30)", "var(--vi)"]];
 function scoreCard(sc) {
   const max = Math.max(40, ...Object.values(sc.pillars));
   return `<div class="card rise"><div class="ch"><h3>⚡ My MotionPlus score</h3><b style="font:800 26px Sora,sans-serif" class="grad">${sc.total} pts</b></div>
@@ -802,7 +857,7 @@ function showBoost(force) {
   store.set("mp.boost", today());
   const b = todaysBoost(), em = ["⚡", "🚀", "🔥", "💪", "🌟", "🙌"][dayIdx() % 6];
   const dlg = $("boost");
-  dlg.innerHTML = `<div class="bx"><div class="em">${b.sid ? "🌱" : em}</div><h2>${b.fri ? `New this Friday · ${esc(b.drop.name)} drop is live` : "Jose's boost for today"}</h2><blockquote>${esc(b.text)}</blockquote><div class="sig">— Dr. Syson Jose · Founder, MotionPlus Physio</div>${b.zen ? `<p class="bx-zen">☯ “${esc(b.zen.q)}”<small>— ${esc(b.zen.by)}</small></p>` : ""}${b.sid ? `<button class="btn red" id="bxRead" style="margin-top:18px;width:100%;min-height:52px;font-size:16px">Read today's story 🌱</button><button class="btn ghost" id="bxGo" style="margin-top:8px;width:100%">Later</button>` : `<button class="btn red" id="bxGo" style="margin-top:20px;width:100%;min-height:52px;font-size:16px">Let's crush it ⚡</button>`}</div>`;
+  dlg.innerHTML = `<div class="bx"><div class="em">${b.sid ? "🌱" : em}</div><h2>${b.fri ? `New issue · ${esc(b.drop.name)} drop is live` : "Jose's boost for today"}</h2><blockquote>${esc(b.text)}</blockquote><div class="sig">— Dr. Syson Jose · Founder, MotionPlus Physio</div>${b.zen ? `<p class="bx-zen">☯ “${esc(b.zen.q)}”<small>— ${esc(b.zen.by)}</small></p>` : ""}${b.sid ? `<button class="btn red" id="bxRead" style="margin-top:18px;width:100%;min-height:52px;font-size:16px">Read today's story 🌱</button><button class="btn ghost" id="bxGo" style="margin-top:8px;width:100%">Later</button>` : `<button class="btn red" id="bxGo" style="margin-top:20px;width:100%;min-height:52px;font-size:16px">Let's crush it ⚡</button>`}</div>`;
   dlg.showModal(); buzz(20); window.VIBE?.confetti(40);
   $("bxGo").onclick = () => dlg.close();
   if ($("bxRead")) $("bxRead").onclick = () => { dlg.close(); go("growth", { sid: b.sid, gtab: "feed" }); };
@@ -812,9 +867,9 @@ function feedHTML() {
   const items = Object.values(S.feed).map(f => ({ at: f.at || "", h: postHTML(f) }));
   if (MOT) {
     const t = today();
-    [...new Set(gPosts().map(x => x.rel))].filter(r => r <= t).forEach(r => { const w = gDrop(r), first = gInDrop(r)[0]; items.push({ at: r + "T06:00:00", h: `<div class="post gpost" style="--c:${w.c};--c2:${w.c2}"><div class="row" style="justify-content:space-between"><span class="pill a">🌱 New this Friday</span><span class="note">${esc(short(r))}</span></div><p><b>${w.em} ${esc(w.name)}${w.theme ? " — " + esc(w.theme) : ""}</b><br>${esc(w.about)}</p><button class="btn sm cy" data-gs="${first.d}" style="margin-top:6px">Open this Friday's drop →</button></div>` }); });
+    [...new Set(gPosts().map(x => x.rel))].filter(r => r <= t).forEach(r => { const w = gDrop(r), first = gInDrop(r)[0]; items.push({ at: r + "T06:00:00", h: `<div class="post gpost" style="--c:${w.c};--c2:${w.c2}"><div class="row" style="justify-content:space-between"><span class="pill a">🌱 New issue</span><span class="note">${esc(short(r))}</span></div><p><b>${w.em} ${esc(w.name)}${w.theme ? " — " + esc(w.theme) : ""}</b><br>${esc(w.about)}</p><button class="btn sm cy" data-gs="${first.d}" style="margin-top:6px">Open this Friday's drop →</button></div>` }); });
     const g = gToday(); if (g) items.push({ at: g.d + "T06:30:00", h: `<div class="post gpost" style="--c:${g.c};--c2:${g.c2}"><div class="row" style="justify-content:space-between"><span class="pill n">${g.em} Today's story</span><span class="note">${esc(g.pillar)}</span></div><p><b>${esc(g.title)}</b><br><i>“${esc(g.zen.q)}”</i></p><button class="btn sm red" data-gs="${g.d}" style="margin-top:6px">Read &amp; learn →</button></div>` });
-    teamNotes(null).slice(0, 6).forEach(z => { const d = gPost(z.id); items.push({ at: z.at || "", h: `<div class="post"><div class="row" style="justify-content:space-between"><span class="pill g">💡 Learning shared</span><span class="note">${esc(short((z.at || "").slice(0, 10)))}</span></div><p>${esc(z.text)}</p><span class="note">${esc(z.name || "A teammate")}${d ? ` · on <button class="lnk" data-gs="${d.d}">${esc(d.title)}</button>` : ""}</span></div>` }); });
+
   }
   const list = items.sort((a, b) => b.at.localeCompare(a.at)).slice(0, 10);
   return list.length ? list.map(x => x.h).join("") : `<p class="note">Updates from Jose will show up here.</p>`;
@@ -967,7 +1022,7 @@ function vPlay() {
   const names = [...new Set([...team().map(t => t.name), ...Object.values(S.att).filter(x => x.date >= mon).map(x => x.name)])];
   const top = names.map(n => [n, scoreOf(n).total]).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, 8);
   if (GAME) return drawGame();
-  $("main").innerHTML = header("Break zone 🎮", "Quick brain games on the conditions you treat. Records first, then play.") + (locked ? `<div class="card lock pop"><div class="ring" style="--p:${pr.pct}"><b>🔒</b></div><h2 style="margin-top:16px">Unlocks when today's records are done</h2><p class="note">${pr.total - pr.done} session${pr.total - pr.done === 1 ? "" : "s"} still to record. Reports first, games second. 😉</p><button class="btn red" id="goRec">Go record sessions</button></div>` :
+  $("main").innerHTML = header("Break zone 🎮", "Quick brain games on the conditions you treat. Records first, then play.") + (locked ? `<div class="card lock pop"><div class="ring" style="--p:${pr.total?pr.pct:0}"><b>🔒</b></div><h2 style="margin-top:16px">Unlocks when today's records are done</h2><p class="note">${pr.total - pr.done} session${pr.total - pr.done === 1 ? "" : "s"} still to record. Reports first, games second. 😉</p><button class="btn red" id="goRec">Go record sessions</button></div>` :
   `<div class="grid" style="margin-bottom:16px">
     <button class="game" data-g="quiz"><span class="gi">🧠</span><h3>Condition Quiz</h3><span class="note">5 questions from Learn Anywhere, picked from your patients' conditions.</span></button>
     <button class="game" data-g="flag"><span class="gi">🚩</span><h3>Red Flag Radar</h3><span class="note">Red flag or routine? 8 fast calls. Train your clinical instinct.</span></button>
@@ -1183,7 +1238,7 @@ let PAL = null, PALI = 0;
 function palItems(q) {
   q = q.toLowerCase().trim(); const has2 = s => !q || s.toLowerCase().includes(q), out = [];
   const nav = [["🏠", "Home", () => go("today")], ["👥", "Patients", () => go("patients")], ["📝", "Weekly reports", () => go("reports")], ["🧰", "Toolkit", () => { window.MPT?.reset(); go("tools"); }], ["📖", "Handbook", () => go("library", { libTab: "guide", topic: null })], ["🏋️", "Exercise library", () => go("library", { libTab: "ex" })], ["🎮", "Break zone", () => go("play")], ["➕", "New patient", () => openPatient(null)], ["🙈", HIDE ? "Show patient names" : "Hide patient names", () => { HIDE = !HIDE; store.set("mp.hide", HIDE); render(); }]];
-  nav.splice(1, 0, ["🌱", "Learn & Share — today's story", () => go("growth", { sid: (gToday() || gLatest())?.d || null, gtab: "feed" })], ["📰", "Learn & Share feed", () => go("growth", { sid: null, gtab: "feed" })], ["🗺️", "Knowledge map — future of physio", () => go("growth", { sid: null, gtab: "map" })]);
+  nav.splice(1, 0, ["🌱", "Jose’s Field Notes — today's story", () => go("growth", { sid: (gToday() || gLatest())?.d || null, gtab: "feed" })], ["📰", "Jose’s Field Notes feed", () => go("growth", { sid: null, gtab: "feed" })], ["🗺️", "Knowledge map — future of physio", () => go("growth", { sid: null, gtab: "map" })]);
   const n = nextUnrecorded(); if (n) nav.unshift(["⚡", `Record next: ${pname(n)}`, () => quickLog(n.id)]);
   const a = myAtt(); if (a && !a.out) nav.push(["👋", "Check out for today", checkOut]); else if (!a && ID && !ID.owner) nav.push(["✅", "Check in", () => openGate()]);
   nav.filter(x => has2(x[1])).forEach(x => out.push({ g: "Go", e: x[0], t: x[1], run: x[2] }));
@@ -1218,12 +1273,57 @@ function drawPal() {
 addEventListener("keydown", e => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); PAL && !PAL.hidden ? closePal() : openPal(); } });
 const fab = document.createElement("button"); fab.id = "fab"; fab.setAttribute("aria-label", "Quick search and actions"); fab.innerHTML = "<span>⚡</span>"; fab.onclick = openPal; document.body.append(fab);
 
-/* ---------- Learn & Share feed: daily stories, a fresh drop every Friday, updated monthly ----------
+/* ---------- Jose’s Field Notes feed: daily stories, a fresh drop every Friday, updated monthly ----------
    Content: learn-feed.json → { drops: {fridayDate: theme}, posts: [{ d: "YYYY-MM-DD", ... }], vision }.
    A post unlocks on the Friday on or before its date. Add next month's posts to the file; nothing else changes. */
+const premiere = {
+ d:"2026-12-24",rel:"2026-12-24",c:"#ffb932",c2:"#64e9ce",em:"☕",pillar:"Listening",kicker:"A fictional clinic story",
+ stat:{n:"7",l:"steps"},title:"Seven steps to the kettle",boost:"Ask what waits at the other end of the walk.",
+ zen:{q:"Seven steps. That’s how far it is to the kettle.",by:"Meera · a fictional character"},
+ story:[
+ "At 8:10 on Thursday morning, Meera handed her physio a scrap of paper. It said 7. He turned it over. Nothing on the back. “Is that your pain score?” She laughed. “That’s the trouble with you people. Every number has to hurt.”",
+ "“Seven steps from my chair to the kettle,” she said. “My husband’s made the tea for three months. He puts the milk in first.” She lowered her voice. “I love that man. I cannot drink another cup.”",
+ "The physio looked down at yesterday’s report. Walking distance had a number. Assistance had a tick. Somewhere between those tidy little boxes, he’d lost the whole kitchen.",
+ "He drew a tiny kettle in the margin of his notebook. “What would you like me to write?” Meera thought for a moment. “I’d like to make him a cup. He’s tired too.”"
+ ],
+ learn:"One question changed the goal twice. First it was walking. Then it was making tea. Finally it was caring for someone she loved.",
+ clinic:"Ask what the person hopes to do with a new skill. Record their words alongside the measurements.",
+ future:"When another therapist opens the report, will they know what the seven steps mean?",
+ src:[],quiz:{q:"What mattered most to Meera by the last page?",o:["Getting a better score","Making tea for her husband","Finishing seven repetitions"],a:1,why:"Her last line revealed who the cup was for."},
+ dare:"Ask one person what they want to get back to doing. Capture the answer in their own words in the clinical record."
+};
+function learningMeter(){
+ const pts = Math.min(70,growPts(me(),monday(today())));
+ return `<div class="study"><div><strong>Learning this week · ${pts}/70</strong><progress value="${pts}" max="70"></progress></div><small>Finish +2 · Correct quiz +5 · Challenge +3<br>${pts===70?"Weekly goal reached":(70-pts)+" points to goal"} · Games scored separately</small></div>`;
+}
+function comic(x){
+ const key = learningKey()+".page."+x.d;
+ const frames=[...x.story,x.learn], last=frames.length-1;
+ let page=Math.min(last,Math.max(0,Number(store.get(key,0))||0));
+ const book=$("book");
+ function draw(){
+  const done=gMine().finished.some(a=>a.id===x.d);
+  book.innerHTML=`<div class="scene" style="background-position:${page===0?0:page===last?100:50}% center"><b>${page===last?"The takeaway":"Scene "+(page+1)}</b></div>
+   <div class="paper"><small>JOSE’S FIELD NOTES　 /　 ${page+1} OF ${frames.length}</small>
+   <p>${esc(frames[page])}</p><progress value="${page+1}" max="${frames.length}"></progress>
+   <div class="row"><button class="btn" id="backPage" ${page?"":"disabled"}>← Back</button>
+   <button class="btn red" id="turnPage">${page<last?"Turn page →":done?"Quiz ↓":"Finish & quiz →"}</button></div></div>`;
+  $("backPage").onclick=()=>turn(-1);
+  $("turnPage").onclick=()=>{
+   if(page<last)return turn(1);
+   if(!done && gReleased(x)){
+    gSave(m=>{m.finished.push({id:x.d,at:new Date().toISOString()});if(!m.read.includes(x.d))m.read.push(x.d)}).then(drawSide);
+    $("meter").innerHTML=learningMeter();draw();
+   }
+   $("gQuiz").scrollIntoView({block:"center"});
+  };
+ }
+ function turn(delta){page+=delta;store.set(key,page);draw();book.scrollIntoView({block:"nearest"});$("turnPage").focus({preventScroll:true});}
+ draw();
+}
 let MOT = null;
 const gFri = s => { const d = parse(s); d.setDate(d.getDate() - (d.getDay() + 2) % 7); return ymd(d); };
-const motReady = fetch("learn-feed.json").then(r => r.json()).then(j => { (j.posts || []).forEach(p => { p.rel = p.rel || gFri(p.d); }); j.posts = (j.posts || []).sort((a, b) => a.d.localeCompare(b.d)); MOT = j; }).catch(() => {});
+const motReady = fetch("learn-feed.json").then(r => r.json()).then(j => { if(!j.posts.some(p=>p.d===premiere.d)){j.posts.unshift(premiere); j.drops[premiere.d]={name:"Opening issue",em:"☕",theme:"The human story"}} (j.posts || []).forEach(p => { p.rel = p.rel || gFri(p.d); }); j.posts = (j.posts || []).sort((a, b) => a.d.localeCompare(b.d)); MOT = j; }).catch(() => {});
 const gPosts = () => MOT?.posts || [];
 const gPost = id => gPosts().find(x => x.d === id);
 const gReleased = x => !!x && today() >= x.rel;
@@ -1238,32 +1338,33 @@ const wdS = s => parse(s).toLocaleDateString("en-IN", { weekday: "short", day: "
 const wdName = s => parse(s).toLocaleDateString("en-IN", { weekday: "short" });
 const gSrcLink = ([t, u]) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(t)}</a>`;
 const gExcerpt = x => { const t = x.story[0] || ""; const m = t.match(/^.{60,190}?[.!?](\s|$)/); return m ? m[0].trim() : t.slice(0, 180) + "…"; };
-/* my progress: quiz answers, challenges done, takeaways shared — synced to learn/{my account} */
-const gLocal = () => { const l = store.get("mp.learn", {}); return { quiz: l.quiz || {}, dares: l.dares || [], notes: l.notes || [], read: l.read || [] }; };
+const learningKey=()=>"mp.learn."+(UID||"preview");
+const gLocal = () => { const l = store.get(learningKey(), {}); return { finished:l.finished||[],quiz: l.quiz || {}, dares: l.dares || [], notes: l.notes || [], read: l.read || [] }; };
 function gMine() {
   const l = gLocal(), d = UID && S.learn[UID]; if (!d) return l;
   const dares = [...(d.dares || []), ...l.dares].filter((x, i, a) => a.findIndex(y => y.id === x.id) === i);
   const notes = [...(d.notes || []), ...l.notes].filter((x, i, a) => a.findIndex(y => y.at === x.at) === i).sort((a, b) => (a.at || "").localeCompare(b.at || ""));
-  return { quiz: { ...l.quiz, ...(d.quiz || {}) }, dares, notes, read: l.read };
+  return { finished:[...(d.finished||[]),...l.finished].filter((z,i,arr)=>arr.findIndex(t=>t.id===z.id)===i),quiz: { ...l.quiz, ...(d.quiz || {}) }, dares, notes, read: l.read };
 }
 async function gSave(mut) {
-  const m = gMine(); mut(m); store.set("mp.learn", m);
+  const m = gMine(); mut(m); store.set(learningKey(), m);
   if (!db || !UID || !me()) return;
-  const doc = { uid: UID, name: me(), clinic: ID?.clinic || "", quiz: m.quiz, dares: m.dares.slice(-120), notes: m.notes.slice(-80), at: new Date().toISOString() };
+  const doc = { uid: UID, name: me(), clinic: ID?.clinic || "", finished:m.finished,quiz: m.quiz, dares: m.dares.slice(-120), notes: m.notes.slice(-80), at: new Date().toISOString() };
   try { await db.doc("learn/" + UID).set(doc); S.learn[UID] = doc; } catch { /* kept on this device */ }
 }
-const inWeek = (at, mon) => { const d = (at || "").slice(0, 10); return d >= mon && d <= addDays(mon, 6); };
+const inWeek = (at, mon) => { if(!at)return false; const d = ymd(new Date(at)); return d >= mon && d <= addDays(mon, 6); };
 function growPts(name, mon) {
   const n = (name || "").toLowerCase();
   let docs = Object.values(S.learn).filter(x => (x.name || "").toLowerCase() === n);
-  if (!docs.length && n && n === (me() || "").toLowerCase()) docs = [gMine()];
-  return docs.reduce((a, x) => a + 5 * (Object.values(x.quiz || {}).filter(q => q.ok && inWeek(q.at, mon)).length + (x.dares || []).filter(z => inWeek(z.at, mon)).length + (x.notes || []).filter(z => inWeek(z.at, mon)).length), 0);
+  if(n===(me()||"").toLowerCase()) docs=[gMine()];
+  const count=xs=>new Set((xs||[]).filter(z=>inWeek(z.at,mon)).map(z=>z.id)).size;
+  return docs.reduce((sum,v)=>sum+2*count(v.finished)+3*count(v.dares)+5*Object.values(v.quiz||{}).filter(q=>q.ok&&inWeek(q.at,mon)).length,0);
 }
-function teamNotes(id) {
-  const all = Object.values(S.learn).flatMap(d => (d.notes || []).map(z => ({ ...z, name: d.name, uid: d.uid })));
-  if (!all.some(z => z.uid === UID)) gLocal().notes.forEach(z => all.push({ ...z, name: me() || "You", uid: UID }));
-  return all.filter(z => id == null || z.id === id).sort((a, b) => (b.at || "").localeCompare(a.at || ""));
-}
+
+
+
+
+
 const gTicks = (m, id) => `${m.read.includes(id) ? "📖" : ""}${m.quiz[id]?.ok ? "✅" : m.quiz[id] ? "☑️" : ""}${m.dares.some(z => z.id === id) ? "🎯" : ""}`;
 
 function growthCard() {
@@ -1271,15 +1372,15 @@ function growthCard() {
   const t = today(), first = gPosts()[0], x = gToday() || gLatest(), m = gMine(), nd = gNextDrop();
   if (!x) {
     const n = Math.round((parse(first.rel) - parse(t)) / 864e5);
-    return `<div class="card gcard rise" style="--c:#ff3b47;--c2:#39d0ff"><div class="g-tease"><img src="growth-map.jpg" alt="The physiotherapist growth map: treatment, innovation, teaching, research, content creation, business, leadership, networking and global impact" loading="lazy" data-zoom="growth-map.jpg"><div><span class="pill a">🌱 Learn &amp; Share · starts ${n === 1 ? "tomorrow" : esc(wdS(first.rel))}</span><h2 style="font-size:clamp(20px,2.6vw,26px);margin:10px 0 6px">Knowledge to gain and share, every day</h2><p class="note" style="margin:0 0 12px">A real story from around the world each day, a Zen teaching, a lesson to try in your next session and a quick quiz. A fresh drop of stories lands every Friday.</p><div class="row"><button class="btn red" data-gv="map">Explore the knowledge map →</button>${gOwner() ? '<button class="btn ghost" data-gv="feed">Preview what\'s coming (owner)</button>' : ""}</div></div></div></div>`;
+    return `<div class="card gcard rise" style="--c:#ff3b47;--c2:#39d0ff"><div class="g-tease"><img src="growth-map.jpg" alt="The physiotherapist growth map: treatment, innovation, teaching, research, content creation, business, leadership, networking and global impact" loading="lazy" data-zoom="growth-map.jpg"><div><span class="pill a">Jose’s Field Notes · starts ${n === 1 ? "tomorrow" : esc(wdS(first.rel))}</span><h2 style="font-size:clamp(20px,2.6vw,26px);margin:10px 0 6px">Knowledge to gain and share, every day</h2><p class="note" style="margin:0 0 12px">A real story from around the world each day, a Zen teaching, a lesson to try in your next session and a quick quiz. A fresh drop of stories lands every Friday.</p><div class="row"><button class="btn red" data-gv="map">Explore the knowledge map →</button>${gOwner() ? '<button class="btn ghost" data-gv="feed">Preview what\'s coming (owner)</button>' : ""}</div></div></div></div>`;
   }
   const isToday = x.d === t, drop = gDrop(x.rel), wk = gInDrop(x.rel), friday = isToday && x.d === x.rel;
   const qd = m.quiz[x.d], dd = m.dares.some(z => z.id === x.d);
   return `<div class="card gcard rise" style="--c:${x.c};--c2:${x.c2}">
-    <div class="ch"><h3>🌱 Learn &amp; Share · ${isToday ? "Today" : "Latest"}</h3><span class="pill ${friday ? "a" : "n"}">${friday ? "✨ New this Friday · " : ""}${drop.em} ${esc(drop.name)}${drop.theme ? " · " + esc(drop.theme) : ""}</span></div>
-    <button class="g-hero" data-gs="${x.d}"><span class="g-em">${x.em}</span><span class="g-txt"><small>${esc(x.pillar)} · ${esc(x.kicker)}</small><b>${esc(x.title)}</b><i>“${esc(x.zen.q)}” — ${esc(x.zen.by)}</i></span><span class="g-go">Read →</span></button>
+    <div class="ch"><h3>Jose’s Field Notes · ${isToday ? "Today" : "Latest"}</h3><span class="pill ${friday ? "a" : "n"}">${friday ? "✨ New issue · " : ""}${drop.em} ${esc(drop.name)}${drop.theme ? " · " + esc(drop.theme) : ""}</span></div>
+    <button class="g-hero" data-gs="${x.d}"><span class="g-txt"><small>FIELD NOTES　 /　 BY JOSE</small><small>${esc(x.pillar)} · ${esc(x.kicker)}</small><b>${esc(x.title)}</b><i>“${esc(x.zen.q)}” — ${esc(x.zen.by)}</i></span></button>${learningMeter()}
     <div class="g-strip" aria-label="This Friday's drop">${wk.map(d => `<button class="g-chip${d.d === x.d ? " on" : ""}${m.read.includes(d.d) ? " done" : ""}" data-gs="${d.d}" style="--c:${d.c}" title="${esc(d.title)}"><span>${d.em}</span><b>${esc(wdName(d.d))}</b><small>${esc(short(d.d))}</small></button>`).join("")}</div>
-    <div class="row" style="margin-top:8px"><span class="pill ${m.read.includes(x.d) ? "g" : ""}">${m.read.includes(x.d) ? "✓ Read" : "📖 Read"}</span><span class="pill ${qd ? (qd.ok ? "g" : "a") : ""}">${qd ? (qd.ok ? "✓ Quiz +5" : "Quiz done") : "❔ Quiz"}</span><span class="pill ${dd ? "g" : ""}">${dd ? "✓ Challenge +5" : "🎯 Challenge"}</span>${!isToday ? `<span class="pill a">${nd ? "🔒 Next drop " + esc(wdS(nd)) : "✨ New stories coming soon"}</span>` : ""}<button class="btn sm ghost" data-gv="feed" style="margin-left:auto">📰 Open the feed</button></div></div>`;
+    <div class="row" style="margin-top:8px"><span class="pill ${m.read.includes(x.d) ? "g" : ""}">${m.read.includes(x.d) ? "✓ Read" : "📖 Read"}</span><span class="pill ${qd ? (qd.ok ? "g" : "a") : ""}">${qd ? (qd.ok ? "✓ Quiz +5" : "Quiz done") : "❔ Quiz"}</span><span class="pill ${dd ? "g" : ""}">${dd ? "✓ Challenge +3" : "🎯 Challenge"}</span>${!isToday ? `<span class="pill a">${nd ? "🔒 Next drop " + esc(wdS(nd)) : "✨ New stories coming soon"}</span>` : ""}<button class="btn sm ghost" data-gv="feed" style="margin-left:auto">📰 Open the feed</button></div></div>`;
 }
 function bindGrowth(root = $("main")) {
   root.querySelectorAll("[data-gs]").forEach(b => b.onclick = () => go("growth", { sid: b.dataset.gs, gtab: "feed" }));
@@ -1292,12 +1393,12 @@ function zoomImg(src, alt) {
 }
 
 function vGrowth() {
-  if (!MOT) { $("main").innerHTML = header("🌱 Learn &amp; Share", "Loading…"); return; }
+  if (!MOT) { $("main").innerHTML = header("Jose’s Field Notes", "Loading…"); return; }
   if (ui.sid) return gRead(gPost(ui.sid));
   const tab = ui.gtab === "map" ? "map" : "feed", m = gMine();
-  $("main").innerHTML = header("🌱 Learn &amp; Share", "A new story every day · a fresh drop every Friday") +
+  $("main").innerHTML = header("Jose’s Field Notes", "A new story every day · a fresh drop every Friday") +
     `<div class="gtabs" role="tablist"><button role="tab" aria-selected="${tab === "feed"}" data-gt="feed">📰 Feed</button><button role="tab" aria-selected="${tab === "map"}" data-gt="map">🗺️ Knowledge map</button></div>` +
-    `<div class="row" style="margin:0 0 6px"><span class="pill">📖 ${m.read.length} read</span><span class="pill n">❔ ${Object.values(m.quiz).filter(q => q.ok).length} quizzes right</span><span class="pill a">🎯 ${m.dares.length} challenges</span><span class="pill g">💡 ${m.notes.length} learnings shared</span></div>` +
+    `<div class="row" style="margin:0 0 6px"><span class="pill">📖 ${m.read.length} read</span><span class="pill n">❔ ${Object.values(m.quiz).filter(q => q.ok).length} quizzes right</span><span class="pill a">🎯 ${m.dares.length} challenges</span></div>${learningMeter()}` +
     (tab === "map" ? gMapHTML() : gFeedHTML());
   document.querySelectorAll("[data-gt]").forEach(b => b.onclick = () => go("growth", { gtab: b.dataset.gt, sid: null }));
   bindGrowth();
@@ -1344,45 +1445,46 @@ function gRead(x) {
     $("main").innerHTML = header("🔒 Coming soon", `This story drops on ${esc(wdS(x.rel))}`) + `<div class="card"><p style="margin:0 0 12px">A fresh drop of stories lands every Friday. Come back then!</p><button class="btn red" data-gv="feed">← Back to the feed</button></div>`;
     return bindGrowth();
   }
-  { const l = gLocal(); if (!l.read.includes(x.d)) { l.read.push(x.d); store.set("mp.learn", l); } }
-  const m = gMine(), drop = gDrop(x.rel), q = m.quiz[x.d], dn = m.dares.some(z => z.id === x.d), notes = teamNotes(x.d);
+
+  const m = gMine(), drop = gDrop(x.rel), q = m.quiz[x.d], dn = m.dares.some(z => z.id === x.d);
   const open = gPosts().filter(gOpen), i = open.findIndex(y => y.d === x.d), prev = open[i - 1], next = open[i + 1], nd = gNextDrop();
   $("main").innerHTML = `<div class="g-read" style="--c:${x.c};--c2:${x.c2}">
-    <div class="row" style="justify-content:space-between"><button class="btn sm ghost" data-gv="feed">← Feed</button><div class="row"><span class="note">${x.d === today() ? "Today · " : ""}${esc(wdS(x.d))}</span>${!gReleased(x) ? '<span class="pill">Owner preview</span>' : ""}<button class="btn sm ghost" id="gListen" ${"speechSynthesis" in window ? "" : "hidden"}>🔊 Listen</button><button class="btn sm ghost" id="gCopy">📋 Copy as post</button></div></div>
+    <div class="row" style="justify-content:space-between"><button class="btn sm ghost" data-gv="feed">← Feed</button><div class="row"><span class="note">${x.d === today() ? "Today · " : ""}${esc(wdS(x.d))}</span>${!gReleased(x) ? '<span class="pill">Owner preview</span>' : ""}<button class="btn sm ghost" id="gListen" ${"speechSynthesis" in window ? "" : "hidden"}>🔊 Listen</button></div></div>
     <header class="g-head"><span class="g-em big">${x.em}</span><div><div class="row"><span class="pill">${drop.em} ${esc(drop.name)}</span><span class="pill n">${esc(x.pillar)}</span></div><h1>${esc(x.title)}</h1><p class="note" style="margin:0;font-size:15px">${esc(x.kicker)}</p></div><div class="g-stat"><b>${esc(x.stat.n)}</b><small>${esc(x.stat.l)}</small></div></header>
-    <blockquote class="g-zen"><span aria-hidden="true">☯</span>“${esc(x.zen.q)}”<cite>— ${esc(x.zen.by)}</cite></blockquote>
+    <div id="meter">${learningMeter()}</div>
     <div class="g-grid"><div>
-      <section class="g-box st"><h3>📖 The story</h3>${x.story.map(p => `<p>${esc(p)}</p>`).join("")}</section>
-      <section class="g-box l"><h3>🧠 The lesson</h3><p>${esc(x.learn)}</p></section>
+      <article id="book" aria-live="polite"></article>
+
       <section class="g-box t"><h3>🩺 Try it in your next session</h3><p>${esc(x.clinic)}</p></section>
       ${x.future ? `<section class="g-box f"><h3>🔮 Where physio is heading</h3><p>${esc(x.future)}</p></section>` : ""}
-      <section class="g-box s"><h3>📣 Share it today</h3><p>${esc(x.share)}</p></section>
-      <section class="g-box src"><h3>🔗 Sources</h3><ul>${x.src.map(s => `<li>${gSrcLink(s)}</li>`).join("")}</ul><p class="note" style="margin:6px 0 0">Stories are summarised in our own words from these sources. Zen lines are traditional teachings.</p></section>
+
+      <section class="g-box src"><h3>${x.src.length?"🔗 Sources":"Original fiction · No patient data"}</h3><ul>${x.src.map(s => `<li>${gSrcLink(s)}</li>`).join("")}</ul><p ${x.src.length?"":"hidden"} class="note" style="margin:6px 0 0">Stories are summarised in our own words from these sources. Zen lines are traditional teachings.</p></section>
     </div><div>
       <div class="g-box q" id="gQuiz"><h3>❔ Quick check</h3><p style="font-weight:700">${esc(x.quiz.q)}</p>${x.quiz.o.map((o, k) => `<button class="qopt${q ? (k === x.quiz.a ? " ok" : k === q.pick ? " no" : "") : ""}" data-qo="${k}"${q ? " disabled" : ""}>${esc(o)}</button>`).join("")}${q ? `<div class="flag" style="background:${q.ok ? "var(--grn2)" : "var(--amb2)"};color:var(--ink);border-color:var(--line)">${q.ok ? "✅ Correct! +5 learning points." : "Good try — now you know."} ${esc(x.quiz.why)}</div>` : '<p class="note" style="margin:8px 0 0">One try. A right answer adds 5 learning points.</p>'}</div>
-      <div class="g-box d"><h3>🎯 Today's challenge</h3><p>${esc(x.dare)}</p><button class="btn ${dn ? "" : "red"}" id="gDare" ${dn ? "disabled" : ""} style="width:100%">${dn ? "✓ Done — +5 learning points" : "I did it ✓"}</button></div>
-      <div class="g-box n"><h3>💡 Share your takeaway</h3><label class="note" for="gNote">What did you learn or try? Keep it general — no patient names or details.</label><textarea id="gNote" maxlength="280" placeholder="e.g. Teach-back showed me my patient had the wrong idea about her home exercise…"></textarea><button class="btn cy" id="gNoteB" style="width:100%;margin-top:8px">Share with the team</button></div>
-      <div class="g-box"><h3>👥 What the team learned</h3>${notes.length ? notes.slice(0, 12).map(z => `<div class="g-note"><p>${esc(z.text)}</p><small class="note">${esc(z.name || "A teammate")} · ${esc(short((z.at || "").slice(0, 10)))}</small></div>`).join("") : '<p class="note" style="margin:0">No takeaways yet — be the first to share one.</p>'}</div>
+      <div class="g-box d"><h3>🎯 Today's challenge</h3><p>${esc(x.dare)}</p><button class="btn ${dn ? "" : "red"}" id="gDare" ${dn ? "disabled" : ""} style="width:100%">${dn ? "✓ Done — +3 learning points" : "I did it ✓"}</button></div>
+
+
     </div></div>
     <div class="g-nav">${prev ? `<button class="btn ghost" data-gs="${prev.d}">← ${esc(prev.title)}</button>` : "<span></span>"}${next ? `<button class="btn red" data-gs="${next.d}">${esc(next.title)} →</button>` : nd ? `<span class="pill a">🔒 Next drop ${esc(wdS(nd))}</span>` : `<button class="btn red" data-gv="map">✨ All caught up · Knowledge map →</button>`}</div></div>`;
   bindGrowth();
+  comic(x); if(!gReleased(x))document.querySelectorAll("#gQuiz button,#gDare").forEach(b=>b.disabled=true);
   $("gQuiz").onclick = e => {
     const b = e.target.closest("[data-qo]"); if (!b || gMine().quiz[x.d]) return;
     const pick = +b.dataset.qo, ok = pick === x.quiz.a;
     gSave(m2 => { m2.quiz[x.d] = { pick, ok, at: new Date().toISOString() }; }).then(() => drawSide());
     if (ok) { buzz(25); window.VIBE?.confetti(40); } else buzz([60, 40, 60]);
-    setTimeout(() => gRead(x), 0);
+    setTimeout(() => { if(ui.view==="growth" && ui.sid===x.d) {gRead(x);$("gQuiz").scrollIntoView({block:"nearest"})} }, 0);
   };
-  $("gDare").onclick = () => { gSave(m2 => { m2.dares.push({ id: x.d, at: new Date().toISOString() }); }).then(() => drawSide()); buzz(25); window.VIBE?.confetti(60); toast("Challenge done 🎯 +5 learning points"); setTimeout(() => gRead(x), 0); };
-  $("gNoteB").onclick = () => {
-    const t = $("gNote").value.trim(); if (t.length < 8) return toast("Write a little more — one clear sentence is perfect");
-    gSave(m2 => { m2.notes.push({ id: x.d, text: t, at: new Date().toISOString() }); }).then(() => { drawSide(); gRead(x); });
-    toast("Shared with the team 💡 +5 learning points"); window.VIBE?.confetti(40);
-  };
-  $("gCopy").onclick = async () => {
-    const txt = `🌱 ${x.title}\n\n“${x.zen.q}” — ${x.zen.by}\n\n${x.story[0]}\n\n🧠 ${x.learn}\n\n🩺 Try it: ${x.clinic}\n\nSource: ${x.src[0][0]} — ${x.src[0][1]}\n#LearnAndShare #Physiotherapy`;
-    try { await navigator.clipboard.writeText(txt); toast("Copied — ready to share 📋"); } catch { toast("Copy was blocked on this device"); }
-  };
+  $("gDare").onclick = () => { if(gMine().dares.some(z=>z.id===x.d))return;gSave(m2 => { m2.dares.push({ id: x.d, at: new Date().toISOString() }); }).then(() => drawSide()); buzz(25); window.VIBE?.confetti(60); toast("Challenge done 🎯 +3 learning points"); setTimeout(() => gRead(x), 0); };
+
+
+
+
+
+
+
+
+
   if ($("gListen")) $("gListen").onclick = () => {
     try {
       if (speechSynthesis.speaking) { speechSynthesis.cancel(); $("gListen").textContent = "🔊 Listen"; return; }
