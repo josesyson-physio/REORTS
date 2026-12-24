@@ -22,6 +22,19 @@ textarea{min-height:80px;resize:vertical}
 .scroll{overflow-x:auto}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
+<style id="login">
+.pinbox{width:100%;min-height:58px;font:700 26px/1 Sora,sans-serif;letter-spacing:.4em;text-align:center;border-radius:18px;margin-top:10px}
+.pinbox::placeholder{letter-spacing:0;font-size:16px;font-weight:500}
+.pinrow{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+@media(max-width:520px){.pinrow{grid-template-columns:1fr}}
+.shake{animation:shake .35s}
+@keyframes shake{20%,60%{transform:translateX(-8px)}40%,80%{transform:translateX(8px)}}
+.lg-list{display:grid;gap:10px;margin-top:16px}
+.lg-row{display:grid;grid-template-columns:minmax(150px,1.2fr) auto auto auto;gap:8px 10px;align-items:center;padding:12px 14px;border-radius:16px;border:1px solid var(--line);background:rgba(255,255,255,.03)}
+.lg-row small{display:block;color:var(--mute);font-size:12px}
+.lg-row .row{grid-column:1/-1;gap:6px}
+@media(max-width:700px){.lg-row{grid-template-columns:1fr 1fr}.lg-row>div:first-child{grid-column:1/-1}}
+</style>
 </head>
 <body>
 <style>
@@ -741,6 +754,15 @@ main:has(#tkQ)>.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
 .hero .ring:after{inset:-6px}
 }
 .views:has(#focusView:checked)~main>.gcard{display:none}
+</style>
+<style id="ach">
+#achDlg{max-width:min(560px,94vw);width:100%;padding:0;border-radius:26px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+#achDlg .ach-b{padding:20px}
+#achDlg .ch h2{font-size:20px;margin:0}
+.ach-prev{position:relative;display:grid;place-items:center;min-height:240px;border-radius:18px;background:#0b0a12;overflow:hidden}
+.ach-prev img{display:block;width:100%;max-height:58vh;object-fit:contain}
+.ach-prev .note{position:absolute}
+.g-box.ach{background:linear-gradient(150deg,color-mix(in srgb,var(--pop,#b29afe) 22%,transparent),color-mix(in srgb,var(--hot,#c6fa69) 10%,transparent) 70%),var(--card)}
 </style>
 <script src="app.js"></script>
 <script src="pdf.js"></script>

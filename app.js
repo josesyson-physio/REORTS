@@ -818,14 +818,16 @@ function scoreOf(name, mon = monday(today())) {
   const extraMin = Math.max(0, therapyMin - present * 300);
   const therapy = Math.round(therapyMin / 15) + Math.round(extraMin / 10);
   /* 5 · learning: Break zone games, capped so play never outweighs patient care */
-  const learn = Math.min(70,growPts(name,mon)) + Math.min(30, Math.round(Object.values(S.scores).filter(x => x.week === mon && (x.name || "").toLowerCase() === n).reduce((a, x) => a + (x.xp || 0), 0) / 5));
-  const pillars = { improve, punctual, regular, therapy, learn };
-  return { total: improve + punctual + regular + therapy + learn, pillars, imp, onTime, late, present, therapyMin, hoursIn: Math.round(hoursIn), sameDay, repOnTime };
+  const learn = Math.min(40, growPts(name, mon)) + Math.min(10, Math.round(Object.values(S.scores).filter(x => x.week === mon && (x.name || "").toLowerCase() === n).reduce((a, x) => a + (x.xp || 0), 0) / 5));
+  /* 6 · patients treated: 2 points per session delivered this week, capped so volume never outweighs outcomes */
+  const patients = Math.min(40, 2 * seen.length);
+  const pillars = { improve, punctual, regular, therapy, patients, learn };
+  return { total: improve + punctual + regular + therapy + patients + learn, sessions: seen.length, pillars, imp, onTime, late, present, therapyMin, hoursIn: Math.round(hoursIn), sameDay, repOnTime };
 }
-const PILLARS = [["improve", "Patient improvement", "Outcome gains, goals, pain down", "var(--grn)"], ["punctual", "Punctuality", "On-time check-ins", "var(--cy)"], ["regular", "Regularity", "Days present, same-day records, reports on time", "var(--yel)"], ["therapy", "Hands-on therapy time", "Session minutes delivered, not hours in clinic", "var(--red)"], ["learn", "Learning", "Stories, quizzes & challenges (70) + games (30)", "var(--vi)"]];
+const PILLARS = [["improve", "Patient improvement", "Outcome gains, goals, pain down", "var(--grn)"], ["punctual", "Punctuality", "On-time check-ins", "var(--cy)"], ["regular", "Regularity", "Days present, same-day records, reports on time", "var(--yel)"], ["therapy", "Hands-on therapy time", "Session minutes delivered, not hours in clinic", "var(--red)"], ["patients", "Patients treated", "2 points per session delivered (max 40)", "var(--amb)"], ["learn", "Learning", "Stories, quizzes, challenges & sharing (max 40) + games (max 10)", "var(--vi)"]];
 function scoreCard(sc) {
   const max = Math.max(40, ...Object.values(sc.pillars));
-  return `<div class="card rise"><div class="ch"><h3>⚡ My MotionPlus score</h3><b style="font:800 26px Sora,sans-serif" class="grad">${sc.total} pts</b></div>
+  return `<div class="card rise"><div class="ch"><h3>⚡ My MotionPlus score</h3><button class="btn sm ghost" data-ach title="Make a shareable photo">📸 Share</button><b style="font:800 26px Sora,sans-serif" class="grad">${sc.total} pts</b></div>
   ${PILLARS.map(([k, l, d, c]) => `<div style="margin:10px 0"><div class="row" style="justify-content:space-between;font-size:14px;flex-wrap:nowrap"><b>${l}</b><b>${sc.pillars[k]}</b></div><div class="note" style="font-size:12px">${d}</div><div class="bar" style="margin-top:5px"><i style="width:${sc.pillars[k] / max * 100}%;background:${c}"></i></div></div>`).join("")}
   <p class="note" style="margin:10px 0 0">${sc.therapyMin} min of therapy · ${sc.present} day${sc.present === 1 ? "" : "s"} present · ${sc.onTime} on time${sc.late ? ` · ${sc.late} late` : ""}${sc.imp.length ? ` · biggest gains: ${esc(sc.imp.sort((a, b) => b[1] - a[1]).slice(0, 2).map(x => x[0]).join(", "))}` : ""}</p></div>`;
 }
@@ -835,10 +837,12 @@ function drawSide() {
   $("lvl").innerHTML = `<div class="r"><span>Level ${lv + 1}</span><span>🔥 ${streak()}</span></div><b>${LEVELS[lv]}</b><div class="xpbar"><i style="width:${(x.xp % 150) / 150 * 100}%"></i></div><div class="r" style="margin-top:6px"><span>${x.xp} pts this week</span><span>${150 - x.xp % 150} to next</span></div>`;
   const a = myAtt();
   $("meCard").innerHTML = me() ? `<div class="mecard"><span class="av" style="background:var(--grad);color:#1a0708">${esc(initials(me()))}</span><div><b>${esc(me())} ${ID?.owner ? "" : "🔒"}</b><small>${a?.in ? (a.out ? `Out ${esc(a.out)}` : `In since ${esc(a.in)}`) : "Not checked in"}</small></div></div>
-   ${ID?.owner ? "" : a && !a.out ? '<button class="btn sm red" id="coB" style="width:100%;margin-top:8px">Check out for today 👋</button>' : !a ? '<button class="btn sm red" id="ciB" style="width:100%;margin-top:8px">Check in ⚡</button>' : ""}<div class="row" style="margin-top:6px"><button class="btn sm ghost" id="swB" style="flex:1">${ID?.owner ? "Owner view" : "My clinics"}</button><button class="btn sm ghost" id="hideB" title="${HIDE ? "Show patient names" : "Hide patient names"}" aria-label="Toggle patient names">${HIDE ? "🙈" : "👁️"}</button><button class="btn sm ghost" id="inB" title="Replay welcome" aria-label="Replay welcome intro">✨</button></div>` : '<button class="btn sm red" id="ciB">Set up my account 🔒</button>';
+   ${ID?.owner ? "" : a && !a.out ? '<button class="btn sm red" id="coB" style="width:100%;margin-top:8px">Check out for today 👋</button>' : !a ? '<button class="btn sm red" id="ciB" style="width:100%;margin-top:8px">Check in ⚡</button>' : ""}<div class="row" style="margin-top:6px"><button class="btn sm ghost" id="swB" style="flex:1">${ID?.owner ? "Team logins" : "My clinics"}</button>${ID?.owner ? "" : '<button class="btn sm ghost" id="pinB" title="Change my passcode" aria-label="Change my passcode">🔑</button>'}${OWNER && !ID?.owner ? '<button class="btn sm ghost" id="lgB" title="Team logins" aria-label="Team logins">👥</button>' : ""}<button class="btn sm ghost" id="hideB" title="${HIDE ? "Show patient names" : "Hide patient names"}" aria-label="Toggle patient names">${HIDE ? "🙈" : "👁️"}</button><button class="btn sm ghost" id="inB" title="Replay welcome" aria-label="Replay welcome intro">✨</button></div>` : '<button class="btn sm red" id="ciB">Set up my account 🔒</button>';
   if ($("coB")) $("coB").onclick = checkOut;
   if ($("ciB")) $("ciB").onclick = () => ID ? openGate() : openSetup();
-  if ($("swB")) $("swB").onclick = () => ID?.owner ? toast("You're viewing as owner") : openSetup(true);
+  if ($("swB")) $("swB").onclick = () => ID?.owner ? openLogins() : openSetup(true);
+  if ($("pinB")) $("pinB").onclick = () => openPin("change");
+  if ($("lgB")) $("lgB").onclick = openLogins;
   if ($("hideB")) $("hideB").onclick = () => { HIDE = !HIDE; store.set("mp.hide", HIDE); toast(HIDE ? "Patient names hidden 🙈" : "Patient names shown"); render(); };
   if ($("inB")) $("inB").onclick = () => window.VIBE?.intro(() => {});
   const subm = Object.values(S.weeks).filter(w => w.status === "submitted").length;
@@ -869,20 +873,21 @@ function feedHTML() {
     const t = today();
     [...new Set(gPosts().map(x => x.rel))].filter(r => r <= t).forEach(r => { const w = gDrop(r), first = gInDrop(r)[0]; items.push({ at: r + "T06:00:00", h: `<div class="post gpost" style="--c:${w.c};--c2:${w.c2}"><div class="row" style="justify-content:space-between"><span class="pill a">🌱 New issue</span><span class="note">${esc(short(r))}</span></div><p><b>${w.em} ${esc(w.name)}${w.theme ? " — " + esc(w.theme) : ""}</b><br>${esc(w.about)}</p><button class="btn sm cy" data-gs="${first.d}" style="margin-top:6px">Open this Friday's drop →</button></div>` }); });
     const g = gToday(); if (g) items.push({ at: g.d + "T06:30:00", h: `<div class="post gpost" style="--c:${g.c};--c2:${g.c2}"><div class="row" style="justify-content:space-between"><span class="pill n">${g.em} Today's story</span><span class="note">${esc(g.pillar)}</span></div><p><b>${esc(g.title)}</b><br><i>“${esc(g.zen.q)}”</i></p><button class="btn sm red" data-gs="${g.d}" style="margin-top:6px">Read &amp; learn →</button></div>` });
+    teamNotes(null).slice(0, 6).forEach(z => { const d = gPost(z.id); items.push({ at: z.at || "", h: `<div class="post"><div class="row" style="justify-content:space-between"><span class="pill g">💡 Learning shared</span><span class="note">${esc(short((z.at || "").slice(0, 10)))}</span></div><p>${esc(z.text)}</p><span class="note">${esc(z.name || "A teammate")}${d ? ` · on <button class="lnk" data-gs="${d.d}">${esc(d.title)}</button>` : ""}</span></div>` }); });
 
   }
   const list = items.sort((a, b) => b.at.localeCompare(a.at)).slice(0, 10);
   return list.length ? list.map(x => x.h).join("") : `<p class="note">Updates from Jose will show up here.</p>`;
 }
 function postHTML(f) {
-  return `<div class="post"><div class="row" style="justify-content:space-between"><span class="pill ${f.kind === "boost" ? "a" : f.kind === "tip" ? "n" : ""}">${KIND[f.kind]?.[0] || "📣"} ${KIND[f.kind]?.[1] || "Post"}</span><span class="note">${esc(short((f.at || "").slice(0, 10)))}${isAdmin() ? ` <button class="btn sm ghost" data-del="${esc(f.id)}" aria-label="Delete post" style="min-height:28px;padding:0 8px">×</button>` : ""}</span></div><p>${esc(f.text)}</p><span class="note">${esc(f.by || "Jose")}</span></div>`;
+  return `<div class="post"><div class="row" style="justify-content:space-between"><span class="pill ${f.kind === "boost" ? "a" : f.kind === "tip" ? "n" : ""}">${KIND[f.kind]?.[0] || "📣"} ${KIND[f.kind]?.[1] || "Post"}</span><span class="note">${esc(short((f.at || "").slice(0, 10)))}${isAdmin() ? ` <button class="btn sm ghost" data-del="${esc(f.id)}" aria-label="Delete post" style="min-height:28px;padding:0 8px">×</button>` : ""}</span></div><p>${esc(f.text)}</p><span class="note">${esc(f.by || "Dr. Jose")}</span></div>`;
 }
 function bindFeed() {
   if ($("postB")) $("postB").onclick = () => { $("composer").hidden = false; $("fText").focus(); };
   if ($("fCancel")) $("fCancel").onclick = () => { $("composer").hidden = true; };
   if ($("fSend")) $("fSend").onclick = async () => {
     const t = $("fText").value.trim(); if (!t || !db) return;
-    const id = "f" + Date.now().toString(36), doc = { id, text: t, kind: $("fKind").value, by: me() || "Jose", at: new Date().toISOString() };
+    const id = "f" + Date.now().toString(36), doc = { id, text: t, kind: $("fKind").value, by: me() || "Dr. Jose", at: new Date().toISOString() };
     try { await db.doc("feed/" + id).set(doc); S.feed[id] = doc; toast("Shared with the team 📣"); window.VIBE?.confetti(50); render(); } catch (e) { toast("Could not post: " + (e.message || e)); }
   };
   $("feedL")?.addEventListener("click", async e => { const b = e.target.closest("[data-del]"); if (!b || !db) return; try { await db.doc("feed/" + b.dataset.del).delete(); delete S.feed[b.dataset.del]; render(); } catch (er) { toast("Could not delete"); } });
@@ -903,55 +908,144 @@ function syncID() {
   setTimeout(() => clinicOpts(), 0);
   const c = myClaim();
   if (c && !c.conflict) { const prev = ID || {}; ID = { uid: UID, tid: c.tid, name: c.name, clinics: c.clinics || [], clinic: c.clinics?.includes(prev.clinic) ? prev.clinic : (c.clinics || [])[0] || "" }; store.set("mp.id", ID); $("me").value = ID.name; }
-  else if (OWNER && !c) { ID = { uid: UID, name: ID?.owner ? ID.name : "Dr. Syson Jose", clinics: CLINICS, clinic: ID?.clinic || CLINICS[0], owner: 1 }; }
+  else if (OWNER && !c) { ID = { uid: UID, name: ID?.owner ? ID.name : "Dr. Jose", clinics: CLINICS, clinic: ID?.clinic || CLINICS[0], owner: 1 }; }
   else ID = null;
 }
 let idle = 0, locked = false;
 ["pointerdown", "keydown", "scroll", "touchstart"].forEach(ev => addEventListener(ev, () => { idle = 0; }, { passive: true }));
-setInterval(() => { if (++idle >= 18 && !locked && ID && $("gate").hidden && $("intro").hidden) { locked = true; const o = document.createElement("div"); o.id = "plock"; o.style.cssText = "position:fixed;inset:0;z-index:98;backdrop-filter:blur(22px);background:rgba(5,7,14,.82);display:grid;place-items:center;text-align:center;padding:20px"; o.innerHTML = '<div><div style="font-size:54px">🔒</div><h2 style="margin:12px 0 6px">Patient details hidden</h2><p class="note">Hidden after 3 minutes without activity, to protect patient privacy.</p><button class="btn red" style="margin-top:12px;min-height:50px;padding:0 28px">Tap to continue</button></div>'; o.onclick = () => { o.remove(); locked = false; idle = 0; }; document.body.append(o); } }, 10000);
+setInterval(() => { if (++idle >= 18 && !locked && ID && $("gate").hidden && $("intro").hidden) { locked = true; const o = document.createElement("div"); o.id = "plock"; o.style.cssText = "position:fixed;inset:0;z-index:98;backdrop-filter:blur(22px);background:rgba(5,7,14,.82);display:grid;place-items:center;text-align:center;padding:20px"; const withPin = !ID.owner && !!VAULT;
+    o.innerHTML = '<div><div style="font-size:54px">🔒</div><h2 style="margin:12px 0 6px">Patient details hidden</h2><p class="note">Hidden after 3 minutes without activity, to protect patient privacy.</p>' + (withPin ? '<form id="lockF" autocomplete="off" style="max-width:300px;margin:14px auto 0"><input id="lockPin" type="password" inputmode="numeric" maxlength="8" placeholder="Your passcode" class="pinbox"><p id="lockMsg" class="note" style="min-height:20px;margin:8px 0 0;color:#ff7a82;font-weight:600"></p><button class="btn red" style="margin-top:6px;min-height:50px;padding:0 28px;width:100%">Unlock 🔓</button></form>' : '<button class="btn red" style="margin-top:12px;min-height:50px;padding:0 28px">Tap to continue</button>') + '</div>';
+    const open = () => { o.remove(); locked = false; idle = 0; };
+    if (withPin) { setTimeout(() => o.querySelector("#lockPin")?.focus(), 60); o.querySelector("#lockF").onsubmit = async e => { e.preventDefault(); const v = o.querySelector("#lockPin").value.trim(); if (Date.now() < pinWait) { o.querySelector("#lockMsg").textContent = "Too many tries — wait 30 seconds."; return; } if (await checkPin(v)) { pinTries = 0; open(); } else { if (++pinTries >= 5) { pinTries = 0; pinWait = Date.now() + 30000; } o.querySelector("#lockMsg").textContent = "Wrong passcode."; o.querySelector("#lockPin").value = ""; buzz([30, 40, 30]); } }; }
+    else o.onclick = open;
+    document.body.append(o); } }, 10000);
 function flow() {
   if (flowed || !UREADY || !ready) return; flowed = true;
-  const next = () => { syncID(); if (!db) return; if (!myClaim() && !store.get("mp.ownerView", false)) return openSetup(); if (myClaim()?.conflict) return openSetup(); if (!myAtt() && !ID?.owner) autoCheckIn(); else showBoost(); };
+  const next = async () => {
+    syncID(); if (!db) return; if (!myClaim() && !store.get("mp.ownerView", false)) return openSetup(); if (myClaim()?.conflict) return openSetup();
+    if (ID && !ID.owner) { await loadVault(); if (!VAULT) return openPin("set", afterLogin); if (!store.get("mp.pin." + UID, false)) return openPin("enter", afterLogin); }
+    afterLogin();
+  };
   if (!store.get("mp.intro", false) && window.VIBE) window.VIBE.intro(() => { store.set("mp.intro", true); next(); });
   else next();
 }
+/* ---------- email login + app passcode ----------
+   team docs hold only a hash of each therapist's email; the passcode is stored as a salted PBKDF2 hash
+   in vault/<their id>, which only they (and Jose) can read */
+let EMAIL = null, VAULT;
+const enc8 = new TextEncoder();
+const b64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf))), unb64 = x => Uint8Array.from(atob(x), c => c.charCodeAt(0));
+async function sha(x) { return [...new Uint8Array(await crypto.subtle.digest("SHA-256", enc8.encode(x)))].map(b => b.toString(16).padStart(2, "0")).join(""); }
+const emailKey = e => sha("motionplus:" + String(e || "").trim().toLowerCase());
+const okPin = x => /^\d{4,8}$/.test(x || "");
+async function pinHash(pin, salt, iter) { const k = await crypto.subtle.importKey("raw", enc8.encode(pin), "PBKDF2", false, ["deriveBits"]); return b64(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations: iter }, k, 256)); }
+async function loadVault() { if (!db || !UID) return (VAULT = null); try { const sn = await db.doc("vault/" + UID).get(); VAULT = sn.exists ? sn.data() : null; } catch { VAULT = null; } return VAULT; }
+async function savePin(pin) { const salt = crypto.getRandomValues(new Uint8Array(16)), iter = 150000; const doc = { salt: b64(salt), hash: await pinHash(pin, salt, iter), iter, at: new Date().toISOString() }; await db.doc("vault/" + UID).set(doc); VAULT = doc; store.set("mp.pin." + UID, true); }
+async function checkPin(pin) { if (!VAULT) await loadVault(); if (!VAULT) return false; return (await pinHash(pin, unb64(VAULT.salt), VAULT.iter || 150000)) === VAULT.hash; }
+let pinTries = 0, pinWait = 0;
+const pinHint = "Pick 4–8 digits you will never forget — for example the last 6 digits of your mobile number, or your date of birth as DDMMYY. Don't share it with anyone.";
+const pinFields = (two) => `<input id="pin1" type="password" inputmode="numeric" autocomplete="off" maxlength="8" placeholder="${two ? "New passcode" : "Passcode"}" class="pinbox">${two ? '<input id="pin2" type="password" inputmode="numeric" autocomplete="off" maxlength="8" placeholder="Type it again" class="pinbox">' : ""}`;
+function openPin(mode, after) {
+  const g = $("gate"); g.hidden = false; g.onclick = null;
+  const set = mode === "set" || mode === "change";
+  g.innerHTML = `<div class="g-box rise" style="max-width:520px;text-align:center"><img src="logo.jpg" alt="MotionPlus Physio" style="width:64px;border-radius:14px;background:#fff;padding:3px;box-shadow:0 0 30px rgba(255,59,71,.6)">
+    <h1>${set ? "Your app <span class=grad>passcode</span>" : "Welcome back, <span class=grad>" + esc((me() || "").replace(/^Dr\.?\s*/, "")) + "</span>"}</h1>
+    <p class="note" style="font-size:15px">${set ? pinHint : "Enter your app passcode to open your patients."}</p>
+    <form id="pinF" autocomplete="off">${pinFields(set)}<p id="pinMsg" class="note" style="min-height:22px;font-weight:600;margin:10px 0 0"></p>
+    <button class="checkin" id="pinGo">${set ? "Save my passcode 🔑" : "Unlock 🔓"}</button></form>
+    ${mode === "change" ? '<p style="margin-top:12px"><button class="btn sm ghost" id="pinX" type="button">Cancel</button></p>' : ""}
+    ${set ? "" : '<p class="note" style="margin-top:14px">Forgot it? Ask Dr. Jose to reset your passcode.</p>'}</div>`;
+  setTimeout(() => $("pin1")?.focus(), 60);
+  if ($("pinX")) $("pinX").onclick = () => { g.hidden = true; };
+  $("pinF").onsubmit = async e => {
+    e.preventDefault(); const a = $("pin1").value.trim(), b = $("pin2")?.value.trim(), msg = $("pinMsg");
+    const bad = t => { msg.textContent = t; msg.style.color = "#ff7a82"; buzz([30, 40, 30]); $("pinF").classList.remove("shake"); void $("pinF").offsetWidth; $("pinF").classList.add("shake"); };
+    if (set) {
+      if (!okPin(a)) return bad("Use 4 to 8 digits.");
+      if (a !== b) return bad("The two passcodes don't match.");
+      try { await savePin(a); } catch (er) { return bad("Could not save: " + (er.message || er)); }
+      g.hidden = true; buzz([20, 30, 20]); toast(mode === "change" ? "Passcode changed 🔑" : "Passcode saved 🔑 Keep it to yourself"); return after?.();
+    }
+    if (Date.now() < pinWait) return bad("Too many tries — wait 30 seconds.");
+    if (!(await checkPin(a))) { if (++pinTries >= 5) { pinTries = 0; pinWait = Date.now() + 30000; } return bad("Wrong passcode."); }
+    pinTries = 0; store.set("mp.pin." + UID, true); g.hidden = true; buzz(20); after?.();
+  };
+}
+/* owner: who has an email on file, who has logged in, passcode resets */
+async function openLogins() {
+  if (!OWNER || !db) return toast("Only Dr. Jose can manage logins");
+  const g = $("gate"); g.hidden = false; g.innerHTML = '<div class="g-box" style="max-width:820px"><p class="note">Loading team logins…</p></div>';
+  let vaults = {}; try { const sn = await db.collection("vault").get(); sn.docs.forEach(d => { vaults[d.id] = 1; }); } catch {}
+  const draw = () => {
+    const rows = team().map(t => { const uid = takenBy(t.id); return `<div class="lg-row"><div><b>${esc(t.name)}</b><small>${esc((t.clinics || [t.clinic]).map(c => c.split(",")[0]).join(" · "))}</small></div>
+      <span class="pill ${t.emailHash ? "g" : "a"}">${t.emailHash ? "✓ Email on file" : "No email yet"}</span><span class="pill ${uid ? "g" : "n"}">${uid ? "✓ Logged in" : "Not yet"}</span><span class="pill ${uid && vaults[uid] ? "g" : "n"}">${uid && vaults[uid] ? "✓ Passcode" : "No passcode"}</span>
+      <div class="row"><button class="btn sm ghost" data-em="${esc(t.id)}">${t.emailHash ? "Change email" : "Add email"}</button>${uid && vaults[uid] ? `<button class="btn sm ghost" data-rp="${esc(uid)}">Reset passcode</button>` : ""}${uid ? `<button class="btn sm ghost" data-rl="${esc(t.id)}">Reset login</button>` : ""}</div></div>`; }).join("");
+    g.innerHTML = `<div class="g-box rise" style="max-width:860px"><div class="row" style="justify-content:space-between"><h1 style="font-size:34px">Team <span class="grad">logins</span></h1><button class="btn sm ghost" id="lgX">Close</button></div>
+      <p class="note">Each therapist logs in once with the email you registered, then keeps a 4–8 digit passcode. Emails are stored only as a fingerprint, so nobody can read them back. Reset a passcode if someone forgets it; reset a login if they change phones or claude.ai accounts.</p>
+      <div class="lg-list">${rows}</div>
+      <p style="margin-top:14px"><button class="btn sm ghost" id="lgView">Back to the app</button></p></div>`;
+  };
+  draw();
+  g.onclick = async e => {
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.id === "lgX" || b.id === "lgView") { g.hidden = true; return; }
+    try {
+      if (b.dataset.em) { const t = S.team[b.dataset.em]; const v = prompt(`Email address for ${t.name}`, ""); if (v === null) return; const em = v.trim(); if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(em)) return toast("That doesn't look like an email address"); const h = await emailKey(em); const other = team().find(x => x.emailHash === h && x.id !== t.id); if (other) return toast(`That email is already on file for ${other.name}`); const nt = { ...t, emailHash: h }; await db.doc("team/" + t.id).set(nt); S.team[t.id] = nt; toast(`Email saved for ${t.name} ✅`); }
+      if (b.dataset.rp) { if (!confirm("Reset this therapist's passcode? They will set a new one next time they open the app.")) return; await db.doc("vault/" + b.dataset.rp).delete(); delete vaults[b.dataset.rp]; toast("Passcode reset ✅"); }
+      if (b.dataset.rl) { const t = S.team[b.dataset.rl]; if (!confirm(`Reset ${t.name}'s login? They will log in again with their email and set a new passcode.`)) return; for (const [uid] of claimsFor(t.id)) { await db.doc("claims/" + uid).delete(); delete S.claims[uid]; try { await db.doc("vault/" + uid).delete(); delete vaults[uid]; } catch {} } toast("Login reset ✅"); }
+      draw();
+    } catch (er) { toast("Could not save: " + (er.message || er)); }
+  };
+}
+function afterLogin() { if (!myAtt() && !ID?.owner) autoCheckIn(); else showBoost(); }
 let su = { tid: "", clinics: [] };
 function openSetup(edit) {
   const c = myClaim();
-  su = edit && c ? { tid: c.tid, clinics: [...(c.clinics || [])], edit: 1 } : { tid: "", clinics: [], typed: "" };
+  su = edit && c ? { tid: c.tid, clinics: [...(c.clinics || [])], edit: 1 } : { tid: "", clinics: [], typed: "", hit: null };
   $("gate").hidden = false; drawSetup();
+  if (!edit && EMAIL && !su.typed) { su.typed = EMAIL; suMatch().then(drawSetup); }
+}
+/* match what the therapist typed: their registered email, or (only for people without an email on file yet) their name */
+async function suMatch() {
+  const typed = (su.typed || "").trim(), prev = su.tid; su.hit = null; su.byName = null;
+  if (typed.includes("@")) { const h = await emailKey(typed); if ((su.typed || "").trim() !== typed) return; su.hit = team().find(t => t.emailHash && t.emailHash === h) || null; }
+  else { const t = matchName(typed); if (t && t.emailHash) su.byName = t; else su.hit = t; }
+  const t = su.hit, tb = t && takenBy(t.id);
+  su.tid = t && (!tb || tb === UID) ? t.id : "";
+  if (su.tid && su.tid !== prev) { su.clinics = [...(t.clinics || [t.clinic])]; buzz(15); }
 }
 const normName = x => String(x || "").toLowerCase().replace(/^\s*dr\.?\s*/, "").replace(/[^a-z]/g, "");
 const matchName = x => { const n = normName(x); return n.length >= 3 ? team().find(t => normName(t.name) === n) : null; };
 function suMsg() {
-  const typed = (su.typed || "").trim(); if (!typed) return "Type your name as it appears on the MotionPlus team list.";
-  const t = matchName(typed); if (!t) return typed.length < 3 ? "Keep typing…" : "No match on the MotionPlus team list — check the spelling or ask Jose to add you.";
-  const tb = takenBy(t.id); if (tb && tb !== UID) return "🔒 This name is already linked to another account. Ask Jose to reset it.";
-  return tb === UID ? `✓ This is already your account, ${t.name}.` : `✓ Found you, ${t.name}. Tick your clinics below and lock it in.`;
+  const typed = (su.typed || "").trim(); if (!typed) return "Type the email address Dr. Jose registered for you.";
+  if (su.byName) return "🔒 Use the email address Dr. Jose registered for you, not your name.";
+  const t = su.hit; if (!t) return typed.length < 3 ? "Keep typing…" : typed.includes("@") ? (/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(typed) ? "No match — check the spelling, or ask Dr. Jose which email he registered." : "Keep typing…") : "No match on the MotionPlus team list — type your email address.";
+  const tb = takenBy(t.id); if (tb && tb !== UID) return "🔒 This account is already linked to another claude.ai login. Ask Dr. Jose to reset it.";
+  return tb === UID ? `✓ This is already your account, ${t.name}.` : `✓ Found you, ${t.name}. Tick your clinics and set your passcode.`;
 }
 function drawSetup() {
   const c = myClaim(), tm = team();
   $("gate").innerHTML = `<div class="g-box${su.drawn ? "" : " rise"}">
     <div class="row" style="justify-content:space-between"><img src="logo.jpg" alt="MotionPlus Physio" style="width:64px;border-radius:14px;background:#fff;padding:3px;box-shadow:0 0 30px rgba(255,59,71,.6)">${su.edit ? '<button class="btn sm ghost" id="gX">Close</button>' : ""}</div>
     <h1>${su.edit ? "Your <span class=grad>clinics</span>" : "One-time <span class=grad>setup</span>"}</h1>
-    <p class="note" style="font-size:16px">${su.edit ? "Tick every clinic you work at." : "Log in once with your name. It gets locked to the claude.ai account you're signed in with, so nobody else can use it. Every week your patients' reports go to admin from here."}</p>
-    ${c?.conflict ? `<div class="flag">This name was already linked to another account first. Ask Jose to reset it, or pick your own name below.</div>` : ""}
-    ${su.edit ? "" : `<div class="g-step"><div class="lbl">1 · Type your name</div><input id="suName" placeholder="e.g. Dr. Akhila" value="${esc(su.typed || "")}" autocomplete="off" autocapitalize="words" style="min-height:56px;font-size:18px;margin-top:8px"><p id="suMsg" class="note" style="margin:8px 0 0;font-size:14px;font-weight:600;color:${/^✓/.test(suMsg()) ? "var(--grn)" : /^🔒|No match/.test(suMsg()) ? "#ff7a82" : "var(--mute)"}">${esc(suMsg())}</p></div>`}
+    <p class="note" style="font-size:16px">${su.edit ? "Tick every clinic you work at." : "Log in once with your email. It gets locked to the claude.ai account you're signed in with, and your passcode keeps it yours. Every week your patients' reports go to admin from here."}</p>
+    ${c?.conflict ? `<div class="flag">This name was already linked to another account first. Ask Dr. Jose to reset it, or pick your own name below.</div>` : ""}
+    ${su.edit ? "" : `<div class="g-step"><div class="lbl">1 · Your email</div><input id="suName" type="text" inputmode="email" placeholder="e.g. yourname@gmail.com" value="${esc(su.typed || "")}" autocomplete="email" autocapitalize="off" spellcheck="false" style="min-height:56px;font-size:18px;margin-top:8px"><p id="suMsg" class="note" style="margin:8px 0 0;font-size:14px;font-weight:600;color:${/^✓/.test(suMsg()) ? "var(--grn)" : /^🔒|No match/.test(suMsg()) ? "#ff7a82" : "var(--mute)"}">${esc(suMsg())}</p></div>`}
     <div class="g-step"><div class="lbl">${su.edit ? "" : "2 · "}Where do you work? <span class="note">Tick all that apply</span></div><div class="g-grid">${CLINICS.map(cl => `<button class="g-tile" data-c="${esc(cl)}" aria-pressed="${su.clinics.includes(cl)}" style="flex-direction:column;align-items:flex-start"><span style="display:flex;align-items:center;justify-content:center;width:100%;height:60px;background:#fff;border-radius:12px;padding:6px"><img src="${CLINIC_LOGO[cl]}" alt="" style="max-height:48px;max-width:100%"></span><span>${esc(cl.split(",")[0])}<small>${su.clinics.includes(cl) ? "✓ I work here" : esc(cl.split(",")[1] || "")}</small></span></button>`).join("")}</div></div>
+    ${su.edit ? "" : `<div class="g-step"><div class="lbl">3 · Set your app passcode</div><p class="note" style="margin:6px 0 0;font-size:14px">${esc(pinHint)}</p><div class="pinrow">${pinFields(true)}</div><p id="suPinMsg" class="note" style="margin:6px 0 0;font-size:14px;font-weight:600;color:#ff7a82"></p></div>`}
     <button class="checkin" id="suGo" ${su.tid && su.clinics.length ? "" : "disabled"}>${su.edit ? "Save my clinics ✅" : "This is me — lock it 🔒"}</button>
-    ${OWNER && !su.edit ? '<p style="text-align:center;margin-top:14px"><button class="btn sm ghost" id="suOwner">I\'m Jose (owner) — just looking</button></p>' : ""}
+    ${OWNER && !su.edit ? '<p style="text-align:center;margin-top:14px"><button class="btn sm ghost" id="suOwner">I\'m Dr. Jose — just looking</button></p>' : ""}
     <p class="note" style="text-align:center;margin-top:12px">${UID ? "Linked to the claude.ai account on this device." : "Sign in to claude.ai to set up your account."}</p></div>`;
   su.drawn = 1;
-  if ($("suName")) $("suName").oninput = e => {
-    su.typed = e.target.value; const t = matchName(su.typed), tb = t && takenBy(t.id), prev = su.tid;
-    su.tid = t && (!tb || tb === UID) ? t.id : "";
-    if (su.tid && su.tid !== prev) { su.clinics = [...(t.clinics || [t.clinic])]; buzz(15); }
-    const pos = e.target.selectionStart; drawSetup(); const i = $("suName"); i.focus(); i.setSelectionRange(pos, pos);
+  if ($("suName")) $("suName").oninput = async e => {
+    su.typed = e.target.value; await suMatch(); if (su.typed !== $("suName")?.value) return;
+    const p1 = $("pin1")?.value || "", p2 = $("pin2")?.value || "";
+    const pos = e.target.selectionStart; drawSetup(); if ($("pin1")) { $("pin1").value = p1; $("pin2").value = p2; } const i = $("suName"); i.focus(); try { i.setSelectionRange(pos, pos); } catch {}
   };
   $("gate").onclick = e => {
     const t = e.target.closest("[data-t]"), cl = e.target.closest("[data-c]");
     if (t && !t.disabled) { su.tid = t.dataset.t; const tt = S.team[su.tid]; if (!su.clinics.length) su.clinics = [...(tt.clinics || [tt.clinic])]; buzz(10); return drawSetup(); }
-    if (cl) { const v = cl.dataset.c; su.clinics = su.clinics.includes(v) ? su.clinics.filter(x => x !== v) : [...su.clinics, v]; buzz(10); return drawSetup(); }
+    if (cl) { const v = cl.dataset.c, p1 = $("pin1")?.value || "", p2 = $("pin2")?.value || ""; su.clinics = su.clinics.includes(v) ? su.clinics.filter(x => x !== v) : [...su.clinics, v]; buzz(10); drawSetup(); if ($("pin1")) { $("pin1").value = p1; $("pin2").value = p2; } return; }
     if (e.target.id === "gX") $("gate").hidden = true;
     if (e.target.id === "suOwner") { store.set("mp.ownerView", true); $("gate").hidden = true; syncID(); render(); }
     if (e.target.id === "suGo") saveClaim();
@@ -960,12 +1054,19 @@ function drawSetup() {
 async function saveClaim() {
   if (!db || !UID) return toast("Sign in to claude.ai first");
   const t = S.team[su.tid]; if (!t) return;
-  const tb = takenBy(t.id); if (tb && tb !== UID) return toast("That name is already linked to another account");
+  const tb = takenBy(t.id); if (tb && tb !== UID) return toast("That account is already linked to another login");
+  if (!su.edit) {
+    const a = $("pin1")?.value.trim() || "", b = $("pin2")?.value.trim() || "", m = $("suPinMsg");
+    const bad = x => { if (m) m.textContent = x; buzz([30, 40, 30]); $("pin1")?.focus(); };
+    if (!okPin(a)) return bad("Set a passcode of 4 to 8 digits.");
+    if (a !== b) return bad("The two passcodes don't match.");
+    try { await savePin(a); } catch (e) { return bad("Could not save the passcode: " + (e.message || e)); }
+  }
   const prev = S.claims[UID];
   const doc = { tid: t.id, name: t.name, clinics: su.clinics, at: prev?.tid === t.id ? prev.at : new Date().toISOString() };
   try { await db.doc("claims/" + UID).set(doc); S.claims[UID] = doc; } catch (e) { return toast("Could not save: " + (e.message || e)); }
   syncID(); $("gate").hidden = true; buzz([20, 30, 20]); window.VIBE?.confetti(120);
-  toast(su.edit ? "Clinics updated ✅" : `Welcome, ${t.name}! Your account is locked to you 🔒`);
+  toast(su.edit ? "Clinics updated ✅" : `Welcome, ${t.name}! Your account and passcode are set 🔒`);
   render(); if (!su.edit && !myAtt()) setTimeout(autoCheckIn, 600);
 }
 let gsel = { clinic: "" };
@@ -1238,7 +1339,7 @@ let PAL = null, PALI = 0;
 function palItems(q) {
   q = q.toLowerCase().trim(); const has2 = s => !q || s.toLowerCase().includes(q), out = [];
   const nav = [["🏠", "Home", () => go("today")], ["👥", "Patients", () => go("patients")], ["📝", "Weekly reports", () => go("reports")], ["🧰", "Toolkit", () => { window.MPT?.reset(); go("tools"); }], ["📖", "Handbook", () => go("library", { libTab: "guide", topic: null })], ["🏋️", "Exercise library", () => go("library", { libTab: "ex" })], ["🎮", "Break zone", () => go("play")], ["➕", "New patient", () => openPatient(null)], ["🙈", HIDE ? "Show patient names" : "Hide patient names", () => { HIDE = !HIDE; store.set("mp.hide", HIDE); render(); }]];
-  nav.splice(1, 0, ["🌱", "Jose’s Field Notes — today's story", () => go("growth", { sid: (gToday() || gLatest())?.d || null, gtab: "feed" })], ["📰", "Jose’s Field Notes feed", () => go("growth", { sid: null, gtab: "feed" })], ["🗺️", "Knowledge map — future of physio", () => go("growth", { sid: null, gtab: "map" })]);
+  nav.splice(1, 0, ["📸", "My achievement photo", () => openAch()], ["🌱", "Jose’s Field Notes — today's story", () => go("growth", { sid: (gToday() || gLatest())?.d || null, gtab: "feed" })], ["📰", "Jose’s Field Notes feed", () => go("growth", { sid: null, gtab: "feed" })], ["🗺️", "Knowledge map — future of physio", () => go("growth", { sid: null, gtab: "map" })]);
   const n = nextUnrecorded(); if (n) nav.unshift(["⚡", `Record next: ${pname(n)}`, () => quickLog(n.id)]);
   const a = myAtt(); if (a && !a.out) nav.push(["👋", "Check out for today", checkOut]); else if (!a && ID && !ID.owner) nav.push(["✅", "Check in", () => openGate()]);
   nav.filter(x => has2(x[1])).forEach(x => out.push({ g: "Go", e: x[0], t: x[1], run: x[2] }));
@@ -1293,8 +1394,8 @@ const premiere = {
  dare:"Ask one person what they want to get back to doing. Capture the answer in their own words in the clinical record."
 };
 function learningMeter(){
- const pts = Math.min(70,growPts(me(),monday(today())));
- return `<div class="study"><div><strong>Learning this week · ${pts}/70</strong><progress value="${pts}" max="70"></progress></div><small>Finish +2 · Correct quiz +5 · Challenge +3<br>${pts===70?"Weekly goal reached":(70-pts)+" points to goal"} · Games scored separately</small></div>`;
+ const pts = Math.min(40,growPts(me(),monday(today())));
+ return `<div class="study"><div><strong>Learning this week · ${pts}/40</strong><progress value="${pts}" max="40"></progress></div><small>Finish +2 · Correct quiz +5 · Challenge +3 · Share a takeaway +5<br>${pts===40?"Weekly goal reached 🎉":(40-pts)+" points to goal"} · Games add up to 10 more</small></div>`;
 }
 function comic(x){
  const key = learningKey()+".page."+x.d;
@@ -1358,7 +1459,12 @@ function growPts(name, mon) {
   let docs = Object.values(S.learn).filter(x => (x.name || "").toLowerCase() === n);
   if(n===(me()||"").toLowerCase()) docs=[gMine()];
   const count=xs=>new Set((xs||[]).filter(z=>inWeek(z.at,mon)).map(z=>z.id)).size;
-  return docs.reduce((sum,v)=>sum+2*count(v.finished)+3*count(v.dares)+5*Object.values(v.quiz||{}).filter(q=>q.ok&&inWeek(q.at,mon)).length,0);
+  return docs.reduce((sum,v)=>sum+2*count(v.finished)+3*count(v.dares)+5*count(v.notes)+5*Object.values(v.quiz||{}).filter(q=>q.ok&&inWeek(q.at,mon)).length,0);
+}
+function teamNotes(id) {
+  const all = Object.values(S.learn).flatMap(d => (d.notes || []).map(z => ({ ...z, name: d.name, uid: d.uid })));
+  if (!all.some(z => z.uid === UID)) gLocal().notes.forEach(z => all.push({ ...z, name: me() || "You", uid: UID }));
+  return all.filter(z => id == null || z.id === id).sort((a, b) => (b.at || "").localeCompare(a.at || ""));
 }
 
 
@@ -1372,7 +1478,7 @@ function growthCard() {
   const t = today(), first = gPosts()[0], x = gToday() || gLatest(), m = gMine(), nd = gNextDrop();
   if (!x) {
     const n = Math.round((parse(first.rel) - parse(t)) / 864e5);
-    return `<div class="card gcard rise" style="--c:#ff3b47;--c2:#39d0ff"><div class="g-tease"><img src="growth-map.jpg" alt="The physiotherapist growth map: treatment, innovation, teaching, research, content creation, business, leadership, networking and global impact" loading="lazy" data-zoom="growth-map.jpg"><div><span class="pill a">Jose’s Field Notes · starts ${n === 1 ? "tomorrow" : esc(wdS(first.rel))}</span><h2 style="font-size:clamp(20px,2.6vw,26px);margin:10px 0 6px">Knowledge to gain and share, every day</h2><p class="note" style="margin:0 0 12px">A real story from around the world each day, a Zen teaching, a lesson to try in your next session and a quick quiz. A fresh drop of stories lands every Friday.</p><div class="row"><button class="btn red" data-gv="map">Explore the knowledge map →</button>${gOwner() ? '<button class="btn ghost" data-gv="feed">Preview what\'s coming (owner)</button>' : ""}</div></div></div></div>`;
+    return `<div class="card gcard rise" style="--c:#ff3b47;--c2:#39d0ff"><div class="g-tease"><img src="growth-map.jpg" alt="The physiotherapist growth map: treatment, innovation, teaching, research, content creation, business, leadership, networking and global impact" loading="lazy" data-zoom="growth-map.jpg"><div><span class="pill a">Jose’s Field Notes · starts ${n === 1 ? "tomorrow" : esc(wdS(first.rel))}</span><h2 style="font-size:clamp(20px,2.6vw,26px);margin:10px 0 6px">Knowledge to gain and share, every day</h2><p class="note" style="margin:0 0 12px">A real story from around the world each day, a Zen teaching, a lesson to try in your next session and a quick quiz. A fresh drop of stories lands every Friday.</p><div class="row"><button class="btn red" data-gv="map">Explore the knowledge map →</button>${gOwner() ? '<button class="btn ghost" data-gv="feed">Preview what\'s coming</button>' : ""}</div></div></div></div>`;
   }
   const isToday = x.d === t, drop = gDrop(x.rel), wk = gInDrop(x.rel), friday = isToday && x.d === x.rel;
   const qd = m.quiz[x.d], dd = m.dares.some(z => z.id === x.d);
@@ -1398,7 +1504,7 @@ function vGrowth() {
   const tab = ui.gtab === "map" ? "map" : "feed", m = gMine();
   $("main").innerHTML = header("Jose’s Field Notes", "A new story every day · a fresh drop every Friday") +
     `<div class="gtabs" role="tablist"><button role="tab" aria-selected="${tab === "feed"}" data-gt="feed">📰 Feed</button><button role="tab" aria-selected="${tab === "map"}" data-gt="map">🗺️ Knowledge map</button></div>` +
-    `<div class="row" style="margin:0 0 6px"><span class="pill">📖 ${m.read.length} read</span><span class="pill n">❔ ${Object.values(m.quiz).filter(q => q.ok).length} quizzes right</span><span class="pill a">🎯 ${m.dares.length} challenges</span></div>${learningMeter()}` +
+    `<div class="row" style="margin:0 0 6px"><span class="pill">📖 ${m.read.length} read</span><span class="pill n">❔ ${Object.values(m.quiz).filter(q => q.ok).length} quizzes right</span><span class="pill a">🎯 ${m.dares.length} challenges</span><span class="pill g">💡 ${m.notes.length} learnings shared</span><button class="btn sm red" data-ach style="margin-left:auto">📸 My achievement photo</button></div>${learningMeter()}` +
     (tab === "map" ? gMapHTML() : gFeedHTML());
   document.querySelectorAll("[data-gt]").forEach(b => b.onclick = () => go("growth", { gtab: b.dataset.gt, sid: null }));
   bindGrowth();
@@ -1412,7 +1518,7 @@ function gFeedHTML() {
   const nd = gNextDrop(), out = [];
   if (nd) {
     const dr = gDrop(nd);
-    if (gOwner()) rels.filter(r => r > t).sort().forEach(r => { const d2 = gDrop(r); out.push(`<section class="g-week" style="--c:${d2.c};--c2:${d2.c2}"><div class="ch" style="margin:0"><div><h2>${d2.em} ${esc(d2.name)}${d2.theme ? " · " + esc(d2.theme) : ""}</h2><p class="note" style="margin:4px 0 0">${esc(d2.about)}</p></div><span class="pill">👀 Owner preview · drops ${esc(wdS(r))}</span></div><div class="g-items">${gInDrop(r).map(x => gItem(x, m)).join("")}</div></section>`); });
+    if (gOwner()) rels.filter(r => r > t).sort().forEach(r => { const d2 = gDrop(r); out.push(`<section class="g-week" style="--c:${d2.c};--c2:${d2.c2}"><div class="ch" style="margin:0"><div><h2>${d2.em} ${esc(d2.name)}${d2.theme ? " · " + esc(d2.theme) : ""}</h2><p class="note" style="margin:4px 0 0">${esc(d2.about)}</p></div><span class="pill">👀 Preview · drops ${esc(wdS(r))}</span></div><div class="g-items">${gInDrop(r).map(x => gItem(x, m)).join("")}</div></section>`); });
     else out.push(`<div class="g-next" style="--c:${dr.c};--c2:${dr.c2}"><span>🔒</span><div><b>Next drop · ${esc(wdS(nd))}</b><small>${esc(dr.name)}${dr.theme ? " — " + esc(dr.theme) : ""}</small></div></div>`);
   } else if (gPosts().length && t >= gPosts()[0].rel) out.push(`<div class="g-next" style="--c:#2fe39a;--c2:#39d0ff"><span>✨</span><div><b>You're all caught up</b><small>New stories are added every month and drop on Fridays.</small></div></div>`);
   rels.filter(r => r <= t).forEach(r => {
@@ -1446,10 +1552,10 @@ function gRead(x) {
     return bindGrowth();
   }
 
-  const m = gMine(), drop = gDrop(x.rel), q = m.quiz[x.d], dn = m.dares.some(z => z.id === x.d);
+  const m = gMine(), drop = gDrop(x.rel), q = m.quiz[x.d], dn = m.dares.some(z => z.id === x.d), notes = teamNotes(x.d);
   const open = gPosts().filter(gOpen), i = open.findIndex(y => y.d === x.d), prev = open[i - 1], next = open[i + 1], nd = gNextDrop();
   $("main").innerHTML = `<div class="g-read" style="--c:${x.c};--c2:${x.c2}">
-    <div class="row" style="justify-content:space-between"><button class="btn sm ghost" data-gv="feed">← Feed</button><div class="row"><span class="note">${x.d === today() ? "Today · " : ""}${esc(wdS(x.d))}</span>${!gReleased(x) ? '<span class="pill">Owner preview</span>' : ""}<button class="btn sm ghost" id="gListen" ${"speechSynthesis" in window ? "" : "hidden"}>🔊 Listen</button></div></div>
+    <div class="row" style="justify-content:space-between"><button class="btn sm ghost" data-gv="feed">← Feed</button><div class="row"><span class="note">${x.d === today() ? "Today · " : ""}${esc(wdS(x.d))}</span>${!gReleased(x) ? '<span class="pill">Preview</span>' : ""}<button class="btn sm ghost" id="gListen" ${"speechSynthesis" in window ? "" : "hidden"}>🔊 Listen</button><button class="btn sm ghost" id="gCopy">📋 Copy as post</button></div></div>
     <header class="g-head"><span class="g-em big">${x.em}</span><div><div class="row"><span class="pill">${drop.em} ${esc(drop.name)}</span><span class="pill n">${esc(x.pillar)}</span></div><h1>${esc(x.title)}</h1><p class="note" style="margin:0;font-size:15px">${esc(x.kicker)}</p></div><div class="g-stat"><b>${esc(x.stat.n)}</b><small>${esc(x.stat.l)}</small></div></header>
     <div id="meter">${learningMeter()}</div>
     <div class="g-grid"><div>
@@ -1457,17 +1563,18 @@ function gRead(x) {
 
       <section class="g-box t"><h3>🩺 Try it in your next session</h3><p>${esc(x.clinic)}</p></section>
       ${x.future ? `<section class="g-box f"><h3>🔮 Where physio is heading</h3><p>${esc(x.future)}</p></section>` : ""}
-
+      ${x.share ? `<section class="g-box s"><h3>📣 Share it today</h3><p>${esc(x.share)}</p></section>` : ""}
       <section class="g-box src"><h3>${x.src.length?"🔗 Sources":"Original fiction · No patient data"}</h3><ul>${x.src.map(s => `<li>${gSrcLink(s)}</li>`).join("")}</ul><p ${x.src.length?"":"hidden"} class="note" style="margin:6px 0 0">Stories are summarised in our own words from these sources. Zen lines are traditional teachings.</p></section>
     </div><div>
       <div class="g-box q" id="gQuiz"><h3>❔ Quick check</h3><p style="font-weight:700">${esc(x.quiz.q)}</p>${x.quiz.o.map((o, k) => `<button class="qopt${q ? (k === x.quiz.a ? " ok" : k === q.pick ? " no" : "") : ""}" data-qo="${k}"${q ? " disabled" : ""}>${esc(o)}</button>`).join("")}${q ? `<div class="flag" style="background:${q.ok ? "var(--grn2)" : "var(--amb2)"};color:var(--ink);border-color:var(--line)">${q.ok ? "✅ Correct! +5 learning points." : "Good try — now you know."} ${esc(x.quiz.why)}</div>` : '<p class="note" style="margin:8px 0 0">One try. A right answer adds 5 learning points.</p>'}</div>
       <div class="g-box d"><h3>🎯 Today's challenge</h3><p>${esc(x.dare)}</p><button class="btn ${dn ? "" : "red"}" id="gDare" ${dn ? "disabled" : ""} style="width:100%">${dn ? "✓ Done — +3 learning points" : "I did it ✓"}</button></div>
-
-
+      <div class="g-box n"><h3>💡 Share your takeaway</h3><label class="note" for="gNote">What did you learn or try? Keep it general — no patient names or details.</label><textarea id="gNote" maxlength="280" placeholder="e.g. Teach-back showed me my patient had the wrong idea about her home exercise…"></textarea><button class="btn cy" id="gNoteB" style="width:100%;margin-top:8px">Share with the team · +5</button></div>
+      <div class="g-box"><h3>👥 What the team learned</h3>${notes.length ? notes.slice(0, 12).map(z => `<div class="g-note"><p>${esc(z.text)}</p><small class="note">${esc(z.name || "A teammate")} · ${esc(short((z.at || "").slice(0, 10)))}</small></div>`).join("") : '<p class="note" style="margin:0">No takeaways yet — be the first to share one.</p>'}</div>
+      <div class="g-box ach"><h3>📸 Show your growth</h3><p>Make a photo of your learning achievements, with your clinic logo, ready for Instagram, WhatsApp status or LinkedIn.</p><button class="btn red" data-ach style="width:100%">Create my achievement photo</button></div>
     </div></div>
     <div class="g-nav">${prev ? `<button class="btn ghost" data-gs="${prev.d}">← ${esc(prev.title)}</button>` : "<span></span>"}${next ? `<button class="btn red" data-gs="${next.d}">${esc(next.title)} →</button>` : nd ? `<span class="pill a">🔒 Next drop ${esc(wdS(nd))}</span>` : `<button class="btn red" data-gv="map">✨ All caught up · Knowledge map →</button>`}</div></div>`;
   bindGrowth();
-  comic(x); if(!gReleased(x))document.querySelectorAll("#gQuiz button,#gDare").forEach(b=>b.disabled=true);
+  comic(x); if(!gReleased(x))document.querySelectorAll("#gQuiz button,#gDare,#gNoteB").forEach(b=>b.disabled=true);
   $("gQuiz").onclick = e => {
     const b = e.target.closest("[data-qo]"); if (!b || gMine().quiz[x.d]) return;
     const pick = +b.dataset.qo, ok = pick === x.quiz.a;
@@ -1476,6 +1583,16 @@ function gRead(x) {
     setTimeout(() => { if(ui.view==="growth" && ui.sid===x.d) {gRead(x);$("gQuiz").scrollIntoView({block:"nearest"})} }, 0);
   };
   $("gDare").onclick = () => { if(gMine().dares.some(z=>z.id===x.d))return;gSave(m2 => { m2.dares.push({ id: x.d, at: new Date().toISOString() }); }).then(() => drawSide()); buzz(25); window.VIBE?.confetti(60); toast("Challenge done 🎯 +3 learning points"); setTimeout(() => gRead(x), 0); };
+  $("gNoteB").onclick = () => {
+    const t = $("gNote").value.trim(); if (t.length < 8) return toast("Write a little more — one clear sentence is perfect");
+    gSave(m2 => { m2.notes.push({ id: x.d, text: t, at: new Date().toISOString() }); }).then(() => { drawSide(); if (ui.view === "growth" && ui.sid === x.d) gRead(x); });
+    toast("Shared with the team 💡 +5 learning points"); window.VIBE?.confetti(40);
+  };
+  $("gCopy").onclick = async () => {
+    const src0 = x.src?.[0];
+    const txt = `🌱 ${x.title}\n\n“${x.zen.q}” — ${x.zen.by}\n\n${x.story[0]}\n\n🧠 ${x.learn}\n\n🩺 Try it: ${x.clinic}${src0 ? `\n\nSource: ${src0[0]} — ${src0[1]}` : ""}\n#LearnAndShare #Physiotherapy`;
+    try { await navigator.clipboard.writeText(txt); toast("Copied — ready to share 📋"); } catch { toast("Copy was blocked on this device"); }
+  };
 
 
 
@@ -1494,6 +1611,108 @@ function gRead(x) {
     } catch { toast("Listening isn't available on this device"); }
   };
 }
+
+/* ---------- achievement photo: a shareable image of my learning, with the clinic logo (no patient data) ---------- */
+const loadImg = src => new Promise(r => { if (!src) return r(null); const im = new Image(); im.onload = () => r(im); im.onerror = () => r(null); im.src = src; });
+function achStats() {
+  const mon = monday(today()), m = gMine(), wk = z => inWeek(z?.at, mon), fin = m.finished || [];
+  const sc = scoreOf(me()), lv = Math.min(LEVELS.length - 1, Math.floor(sc.total / 150));
+  return {
+    name: me() || "MotionPlus physio", clinic: ID?.clinic || ID?.clinics?.[0] || "", mon,
+    pts: Math.min(40, growPts(me(), mon)), stories: fin.filter(wk).length, storiesAll: fin.length,
+    quiz: Object.values(m.quiz || {}).filter(q => q.ok && wk(q)).length, dares: (m.dares || []).filter(wk).length,
+    notes: (m.notes || []).filter(wk).length, streak: streak(), level: LEVELS[lv],
+    post: gPosts().filter(x => fin.some(f => f.id === x.d)).pop() || gToday() || gLatest()
+  };
+}
+function rr(c, x, y, w, h, r) { c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+function fitFont(c, text, maxW, size, weight, fam) { let s = size; do { c.font = `${weight} ${s}px ${fam}`; s -= 2; } while (c.measureText(text).width > maxW && s > 18); return s + 2; }
+function wrapText(c, text, x, y, maxW, lh, maxLines) {
+  const words = String(text || "").split(/\s+/); let line = "", n = 0;
+  for (let i = 0; i < words.length; i++) {
+    const t = line ? line + " " + words[i] : words[i];
+    if (c.measureText(t).width > maxW && line) { if (++n >= maxLines) { c.fillText(line.replace(/[,.;:]?$/, "…"), x, y); return y + lh; } c.fillText(line, x, y); y += lh; line = words[i]; } else line = t;
+  }
+  if (line) { c.fillText(line, x, y); y += lh; } return y;
+}
+async function drawAch(fmt) {
+  const S2 = achStats(), story = fmt === "story", W = 1080, H = story ? 1920 : 1350, F = "Sora, Inter, 'Segoe UI', system-ui, sans-serif", F2 = "Inter, 'Segoe UI', system-ui, sans-serif";
+  try { await Promise.race([Promise.all([document.fonts?.load?.(`800 60px Sora`), document.fonts?.load?.(`600 30px Inter`)]), new Promise(r => setTimeout(r, 1200))]); } catch {}
+  const [logo, clogo] = await Promise.all([loadImg("logo.jpg"), loadImg(CLINIC_LOGO[S2.clinic])]);
+  const cv = document.createElement("canvas"); cv.width = W; cv.height = H; const c = cv.getContext("2d");
+  const POP = "#b29afe", HOT = "#c6fa69", SUN = "#ffab82", PINK = "#ff8fc8", TEAL = "#7ef6dc", YEL = "#ffda68", INK = "#ffffff", MUTE = "#c9c3df", DARK = "#19132b";
+  /* background: deep night with colour blooms and confetti */
+  c.fillStyle = "#100f1a"; c.fillRect(0, 0, W, H);
+  [[W * .85, H * .12, 560, POP, .55], [W * .1, H * .78, 560, HOT, .28], [W * .95, H * .85, 480, PINK, .32], [W * .15, H * .22, 420, SUN, .22]].forEach(([x, y, r, col, a]) => {
+    const g = c.createRadialGradient(x, y, 0, x, y, r); g.addColorStop(0, col + Math.round(a * 255).toString(16).padStart(2, "0")); g.addColorStop(1, col + "00"); c.fillStyle = g; c.fillRect(0, 0, W, H);
+  });
+  let seed = 7; const rnd = () => (seed = (seed * 9301 + 49297) % 233280) / 233280;
+  for (let i = 0; i < 26; i++) { c.save(); c.translate(rnd() * W, rnd() * H); c.rotate(rnd() * Math.PI); c.globalAlpha = .55; c.fillStyle = [POP, HOT, SUN, PINK, TEAL, YEL][i % 6]; rr(c, -9, -4, 18 + rnd() * 16, 8, 4); c.fill(); c.restore(); }
+  const g = story ? 1.32 : 1, M = 60; let y = story ? 110 : 60;
+  /* logo band */
+  c.fillStyle = "#ffffff"; rr(c, M, y, W - 2 * M, 150, 36); c.fill();
+  let lx = M + 32; const drawLogo = (im, h) => { if (!im) return; const w = im.width / im.height * h; c.drawImage(im, lx, y + (150 - h) / 2, w, h); lx += w + 22; };
+  drawLogo(logo, 112);
+  if (clogo) { c.fillStyle = "#d9d4e8"; c.fillRect(lx - 6, y + 30, 3, 90); lx += 18; drawLogo(clogo, 96); }
+  c.fillStyle = DARK; c.textAlign = "right"; c.font = `800 30px ${F}`; c.fillText("WEEKLY GROWTH", W - M - 34, y + 66);
+  c.font = `500 24px ${F2}`; c.fillStyle = "#5b5375"; c.fillText("Week of " + parse(S2.mon).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }), W - M - 34, y + 104);
+  c.textAlign = "left"; y += 150 + 46 * g;
+  /* chip + name */
+  c.font = `800 24px ${F2}`; const chip = "JOSE'S FIELD NOTES  ·  LEARN & SHARE"; const cw = c.measureText(chip).width + 44;
+  c.fillStyle = HOT; rr(c, M, y, cw, 50, 25); c.fill(); c.fillStyle = DARK; c.fillText(chip, M + 22, y + 34); y += 50 + (story ? 120 : 104);
+  c.fillStyle = INK; fitFont(c, S2.name, W - 2 * M, 96, 800, F); c.fillText(S2.name, M, y); y += 26 + 20 * g;
+  c.font = `500 32px ${F2}`; c.fillStyle = MUTE; y = wrapText(c, S2.clinic || "MotionPlus Physio", M, y + 20, W - 2 * M, 40, 2); y += 22 * g;
+  /* points panel with ring */
+  const ph = story ? 330 : 260; c.fillStyle = "#1e1c30"; rr(c, M, y, W - 2 * M, ph, 40); c.fill(); c.strokeStyle = "#3c3758"; c.lineWidth = 2; c.stroke();
+  const cx = M + 40 + 115, cy = y + ph / 2, R = 108; c.lineWidth = 26; c.lineCap = "round";
+  c.strokeStyle = "#332f4d"; c.beginPath(); c.arc(cx, cy, R, 0, Math.PI * 2); c.stroke();
+  const gr = c.createLinearGradient(cx - R, cy - R, cx + R, cy + R); gr.addColorStop(0, POP); gr.addColorStop(.5, PINK); gr.addColorStop(1, HOT);
+  c.strokeStyle = gr; c.beginPath(); c.arc(cx, cy, R, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.max(.02, S2.pts / 40)); c.stroke();
+  c.textAlign = "center"; c.fillStyle = INK; c.font = `800 76px ${F}`; c.fillText(String(S2.pts), cx, cy + 16); c.font = `600 24px ${F2}`; c.fillStyle = MUTE; c.fillText("of 40", cx, cy + 52); c.textAlign = "left";
+  const tx = cx + R + 60; c.fillStyle = INK; c.font = `800 40px ${F}`; c.fillText("learning points", tx, cy - 52); c.fillText("this week", tx, cy - 6);
+  c.font = `600 28px ${F2}`; c.fillStyle = YEL; c.fillText(`Level: ${S2.level}`, tx, cy + 44); c.fillStyle = SUN; c.fillText(`${S2.streak}-day streak  ·  ${S2.storiesAll} ${S2.storiesAll === 1 ? "story" : "stories"} so far`, tx, cy + 86);
+  y += ph + 30 * g;
+  /* stat tiles */
+  const tiles = [[S2.stories, S2.stories === 1 ? "story finished" : "stories finished", POP], [S2.quiz, S2.quiz === 1 ? "quiz right" : "quizzes right", HOT], [S2.dares, S2.dares === 1 ? "challenge done" : "challenges done", SUN], [S2.notes, S2.notes === 1 ? "learning shared" : "learnings shared", TEAL]];
+  const tw = (W - 2 * M - 24) / 2, th = story ? 190 : 130;
+  tiles.forEach(([n, l, col], i) => {
+    const x = M + (i % 2) * (tw + 24), yy = y + Math.floor(i / 2) * (th + 24);
+    c.fillStyle = col + "26"; rr(c, x, yy, tw, th, 32); c.fill(); c.strokeStyle = col + "88"; c.lineWidth = 2; c.stroke();
+    c.fillStyle = col; c.font = `800 ${story ? 84 : 70}px ${F}`; c.fillText(String(n), x + 32, yy + th / 2 + 10); c.fillStyle = INK; c.font = `600 28px ${F2}`; c.fillText(l, x + 32, yy + th / 2 + (story ? 62 : 50));
+  });
+  y += th * 2 + 24 + 34 * g;
+  /* lesson card */
+  const p = S2.post; const lh = story ? 300 : H - y - 96;
+  if (p && lh > 90) {
+    c.fillStyle = "#ffffff12"; rr(c, M, y, W - 2 * M, lh, 32); c.fill();
+    c.fillStyle = YEL; c.font = `800 22px ${F2}`; c.fillText("THIS WEEK'S LESSON", M + 32, y + 46);
+    c.fillStyle = INK; c.font = `700 ${story ? 40 : 34}px ${F}`; let yy = wrapText(c, p.title, M + 32, y + (story ? 102 : 92), W - 2 * M - 64, story ? 50 : 42, story ? 2 : 1);
+    if (story && p.zen?.q) { c.fillStyle = MUTE; c.font = `italic 500 30px ${F2}`; wrapText(c, "“" + p.zen.q + "”", M + 32, yy + 18, W - 2 * M - 64, 42, 3); }
+  }
+  /* footer */
+  c.textAlign = "center"; c.fillStyle = MUTE; c.font = `600 24px ${F2}`; c.fillText("#LearnAndShare  #Physiotherapy  #MotionPlusPhysio", W / 2, H - (story ? 70 : 40));
+  return cv;
+}
+const achCaption = () => { const s = achStats(); return `This week on Learn & Share: ${s.stories} ${s.stories === 1 ? "story" : "stories"} finished, ${s.quiz} ${s.quiz === 1 ? "quiz" : "quizzes"} right and ${s.notes} ${s.notes === 1 ? "learning" : "learnings"} shared with my team 🌱 ${s.clinic ? "@ " + s.clinic.split(",")[0] + " " : ""}#LearnAndShare #Physiotherapy #MotionPlusPhysio`; };
+function openAch() {
+  let d = $("achDlg"); if (!d) { d = document.createElement("dialog"); d.id = "achDlg"; document.body.append(d); }
+  d.innerHTML = `<div class="ach-b"><div class="ch"><h2>📸 Share your growth</h2><button class="btn ghost sm" id="achX" aria-label="Close">✕</button></div>
+    <div class="gtabs" role="tablist"><button role="tab" aria-selected="true" data-af="post">Post · 4:5</button><button role="tab" aria-selected="false" data-af="story">Story · 9:16</button></div>
+    <div class="ach-prev"><img id="achImg" alt="Preview of your achievement photo"><span id="achWait" class="note">Designing your photo…</span></div>
+    <p class="note" style="margin:8px 0 10px">Shows only your learning achievements and your clinic logo — no patient details.</p>
+    <div class="row"><button class="btn red" id="achSave">⬇ Download photo</button><button class="btn cy" id="achShare" ${navigator.share ? "" : "hidden"}>Share…</button><button class="btn ghost" id="achCap">📋 Copy caption</button></div></div>`;
+  d.showModal(); buzz(15);
+  let fmt = "post", blob = null;
+  const draw = async () => { $("achWait").hidden = false; const cv = await drawAch(fmt); $("achImg").src = cv.toDataURL("image/png"); blob = await new Promise(r => cv.toBlob(r, "image/png")); $("achWait").hidden = true; };
+  const fname = () => `MotionPlus-growth-${fmt}-${today()}.png`;
+  d.querySelectorAll("[data-af]").forEach(b => b.onclick = () => { fmt = b.dataset.af; d.querySelectorAll("[data-af]").forEach(x => x.setAttribute("aria-selected", x === b)); draw(); });
+  $("achX").onclick = () => d.close();
+  $("achSave").onclick = async () => { if (!blob) return; try { if (dl) await dl.save({ filename: fname(), data: blob }); else { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = fname(); a.click(); } toast("Photo saved 📸"); window.VIBE?.confetti(50); } catch (e) { toast(e?.code === "declined" ? "Download cancelled" : "Couldn't save the photo"); } };
+  $("achShare").onclick = async () => { if (!blob) return; const file = new File([blob], fname(), { type: "image/png" }); try { if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file], text: achCaption() }); else toast("Sharing isn't available here — download the photo, then post it"); } catch (e) { if (e?.name !== "AbortError") toast("Sharing didn't work — download the photo instead"); } };
+  $("achCap").onclick = async () => { try { await navigator.clipboard.writeText(achCaption()); toast("Caption copied 📋"); } catch { toast("Copy was blocked on this device"); } };
+  draw();
+}
+document.addEventListener("click", e => { if (e.target.closest?.("[data-ach]")) { e.preventDefault(); openAch(); } });
 
 /* ---------- keep unsaved work across a reload ---------- */
 function snap() { hot?.snapshot?.(() => ({ ui, draft, wdraft })); }
@@ -1514,7 +1733,7 @@ motReady.then(() => rerender());
   render();
   if (!db) { clearTimeout(timer); ready = true; UREADY = true; render(); return; }
   let got = 0; const done = () => { if (++got === 9) { ready = true; clearTimeout(timer); flow(); } };
-  (async () => { try { const u = await window.claude?.use?.("user"); if (u) { UID = await u.id(); OWNER = !!(await u.isOwner()); } } catch {} UREADY = true; syncID(); flow(); render(); })();
+  (async () => { try { const u = await window.claude?.use?.("user"); if (u) { UID = await u.id(); OWNER = !!(await u.isOwner()); try { EMAIL = (await u.me())?.email || null; } catch {} } } catch {} UREADY = true; syncID(); flow(); render(); })();
   const cut = addDays(today(), -180), map = snap => { const o = {}; snap.docs.forEach(d => { o[d.id] = d.data(); }); return o; };
   const err = e => { const sy = $("sync"); if (sy) sy.lastChild.textContent = "Sync problem: " + (e?.message || e); };
   db.collection("patients").onSnapshot(s => { S.patients = map(s); done(); rerender(); }, err);

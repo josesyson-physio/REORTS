@@ -25,9 +25,11 @@ The live app runs as a Claude artifact. Patient data is stored in the artifact's
 
 - A new story every day: a real story with sources, a Zen teaching, the lesson, "try it in your next session", where physio is heading, a quiz and a challenge.
 - Posts unlock in a **drop every Friday** (each post opens on the Friday on or before its date).
-- One-way feed. Completing a story earns 2 points, a correct quiz earns 5 and a self-reported challenge earns 3. Up to 70 learning points per week plus 30 game points. Legacy notes stay in storage and are hidden. Browser progress is scoped by user. Cloud progress uses the existing learn document with an additional finished array.
+- Physios can share a takeaway on each story; the team sees it under the story and on the Home feed. A **📸 achievement photo** (post or story size, with the clinic logo and no patient details) can be downloaded or shared to social media.
+- Learning points per week: finishing a story +2, a correct quiz +5, a challenge +3, a shared takeaway +5 — capped at **40**, plus up to **10** from Break zone games.
+- The weekly score also counts **patients treated** (2 points per session delivered, max 40) alongside patient improvement, punctuality, regularity and therapy time.
 - The **Knowledge map** tab shows the growth map, the MOTION+ meaning, seven signals for physio's future and the skills that make a physio stand out.
-- The owner (Jose) can preview upcoming posts. The team sees them only when they drop.
+- Dr. Jose can preview upcoming posts. The team sees them only when they drop.
 
 To add next month's posts, follow [`docs/MONTHLY-UPDATE.md`](docs/MONTHLY-UPDATE.md).
 
