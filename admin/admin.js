@@ -76,7 +76,7 @@ const log = (t, text) => store.put("log/" + new Date().toISOString() + "_" + uid
 
 /* ---------- settings, text size, theme ---------- */
 const setting = (k, d = {}) => ({ ...d, ...(store.get("set/" + k) || {}) });
-const admin = () => setting("admin", { name: "Dr. Jose", title: "Founder & CEO, MotionPlus Physio" });
+const admin = () => setting("admin", { name: "Dr. Jose", title: "" });
 const clinicInfo = c => (setting("clinics")[c] || {});
 const applyUI = () => { const u = setting("ui", { size: "m", theme: "system" }); document.documentElement.dataset.size = u.size; if (u.theme === "system") delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = u.theme; };
 
@@ -672,7 +672,7 @@ function docClinic(c, m) {
   <h2>By therapist</h2><table class="dt"><thead><tr><th>Therapist</th><th class="n">Patients</th><th class="n">Sessions</th><th class="n">Minutes</th></tr></thead><tbody>${Object.entries(ther).map(([k, o]) => `<tr><td>${esc(k)}</td><td class="n">${o.p.size}</td><td class="n">${o.n}</td><td class="n">${o.m}</td></tr>`).join("") || '<tr><td colspan="4">No sessions.</td></tr>'}</tbody></table>
   <h2>Patients</h2><table class="dt"><thead><tr><th>Patient</th><th>Therapy</th><th>Therapist</th><th class="n">Sessions</th><th class="n">Attendance</th><th>Trend</th></tr></thead><tbody>${rows.map(({ p, s }) => `<tr><td>${esc(p.name || "Unnamed")}</td><td>${esc(fieldName(p.field))}</td><td>${esc(therapistsOf(p).join(", "))}</td><td class="n">${s.present.length}</td><td class="n">${s.attPct === null ? "—" : s.attPct + "%"}</td><td>${esc(s.overall)}</td></tr>`).join("") || '<tr><td colspan="6">No patients this month.</td></tr>'}</tbody></table>
   <h2>Notes</h2>${ed("notes", "Highlights, staffing and plans for next month.")}
-  <div class="sig"><div><b>${esc(admin().name)}</b>${esc(admin().title || "Admin")}</div><div style="visibility:hidden"></div></div>${foot()}</article>`;
+  <div class="sig"><div><b>${esc(admin().name + (admin().title ? ", " + admin().title : ""))}</b>Clinical lead / admin signature</div><div style="visibility:hidden"></div></div>${foot()}</article>`;
 }
 function makeDoc(t, id, o = {}) {
   if (t === "monthly") { const [a, b] = monthRange(o.m); return docProgress(id, a, b, "Monthly Progress Report", monthName(o.m)); }
@@ -757,7 +757,7 @@ function vSettings() {
   <form id="setF" class="grid" style="gap:18px">
     <section class="card grid g2"><h2 style="grid-column:1/-1">Your details for report signatures</h2>
       <div class="f"><label for="sName">Name</label><input id="sName" value="${esc(a.name)}"></div>
-      <div class="f"><label for="sTitle">Title</label><input id="sTitle" value="${esc(a.title)}"></div></section>
+      <div class="f"><label for="sTitle">Title (optional)</label><input id="sTitle" value="${esc(a.title)}" aria-describedby="sTitleH"><small id="sTitleH" class="hint">Shown after your name where you sign reports. Leave it empty to show only your name.</small></div></section>
     <section class="card"><h2>Clinic details on letterheads</h2><p class="muted">Shown under each clinic's name at the top of its reports.</p>
       <div class="grid" style="margin-top:10px">${CLINICS.map((c, i) => `<div class="grid g2" style="align-items:end"><div class="f"><label for="ca${i}">${esc(c)}: address</label><input id="ca${i}" value="${esc(cl[c]?.address || "")}" placeholder="Address"></div><div class="f"><label for="cp${i}">Phone</label><input id="cp${i}" value="${esc(cl[c]?.phone || "")}" placeholder="Phone number"></div></div>`).join("")}</div></section>
     <section class="card grid g3"><h2 style="grid-column:1/-1">Display and lock</h2>
