@@ -68,14 +68,22 @@ Outside Claude the database and AI features are unavailable, so the app runs in 
 
 After changing files here, ask Claude to update the MotionPlus Records artifact with them.
 
+## Leave and compensating (phone app)
+
+- **🌴 Leave** (account menu 👤): mark full or half days and, if you like, who is compensating. In an emergency it can be added later, any day from Monday until the week ends on Sunday; earlier weeks are closed. A day with your own session records stays a working day. No check-in on a full-day leave, and the streak keeps going.
+- **🤝 Compensating** (Daily Records): when you see a colleague's patients, set who you are compensating for and the dates, then add their patients with **+ Patient** (or tick the ones already on your phone). Sessions on those dates go into a compensated report, including ones recorded before you marked it in the same week.
+- **At the weekend**, Weekly reports shows a **Compensated reports** card for each colleague: Prepare → PDF for the admin and for that colleague. These patients need no weekly notes.
+- **Points:** compensated sessions count for the therapist who gave them. A full-day leave is not counted as a day present.
+- **REPORTS Admin** adds compensated reports like weekly PDFs. Their sessions join the colleague's own record of the patient (same name and clinic), and leave and compensation show on Home, Therapists, Activity logs (Leave & compensation tab) and the therapist monthly report.
+
 ## Admin app (laptop)
 
 **REPORTS Admin** is a separate app for Dr. Jose and clinic admins: https://josesyson-physio.github.io/REORTS/admin/
 
 - **Install:** open the link in Chrome or Edge on the laptop → **Install on this laptop** (or the install icon in the address bar). It has its own icon and passcode.
-- **Collect reports:** every weekly PDF a therapist shares on WhatsApp also carries that week's records (patients, sessions, weekly notes, check-ins and points), packed invisibly inside the PDF. Download the PDFs from WhatsApp on the laptop and drop them into **Add weekly PDFs**. The same file is never added twice.
-- **Make reports:** monthly progress reports, discharge summaries, progress reports for any dates, attendance summaries, therapist monthly reports and clinic monthly summaries, with the clinic letterhead. Edit any highlighted text, then **Print or save as PDF**. Saved copies stay under *Make reports*.
-- **Logs:** attendance (check-in/out), sessions, weekly PDFs received and admin activity, each downloadable as a spreadsheet (CSV).
+- **Collect reports:** every weekly PDF a therapist shares on WhatsApp also carries that week's records (patients, sessions, weekly notes, check-ins and points), packed invisibly inside the PDF. Download the PDFs from WhatsApp on the laptop and drop them into **Import PDFs**. The same file is never added twice.
+- **Report builder:** monthly progress reports, discharge summaries, progress reports for any dates, attendance summaries, therapist monthly reports and clinic monthly summaries, with the clinic letterhead. Edit any highlighted text, then **Print or save as PDF**. Saved copies stay in the *Report builder*.
+- **Activity logs:** attendance (check-in/out), sessions, weekly PDFs received and admin activity, each downloadable as a spreadsheet (CSV).
 - **Privacy:** records stay only on that laptop (browser storage), behind a passcode with an automatic lock. Nothing is uploaded and there is no AI. Use **Settings → Download backup** every week.
 
 Admin files: `admin/index.html`, `admin/admin.css`, `admin/admin.js`, `admin/sw.js`, `admin/manifest.webmanifest`, `admin/icons/`. The PDF data is written by `pdf.js` (`MPDATA` in the PDF keywords).

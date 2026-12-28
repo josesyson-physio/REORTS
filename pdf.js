@@ -63,6 +63,8 @@ function build(doc, p, mon, logo, clogos) {
   M.DAYS.forEach((d, i) => { const s = st.ss[i], x = L + 26 + i * 17; const c = s ? (s.attendance === "Present" ? GRN : s.attendance === "Absent" ? RED : AMB) : SOFT; doc.setFillColor(...c); doc.roundedRect(x, y, 15, 7, 1.5, 1.5, "F"); font(7.5, "bold", s ? [255, 255, 255] : MUTE); doc.text(d, x + 7.5, y + 4.7, { align: "center" }); });
   font(7.5, "normal", MUTE); doc.text("Green present  Red absent  Amber cancelled", R, y + 4.7, { align: "right" });
   y += 13;
+  const lv = M.leaveDays ? M.leaveDays(mon) : [];
+  if (lv.length) { const by = [...new Set(lv.map(a => a.coverBy).filter(Boolean))]; para(`Therapist on leave: ${lv.map(a => M.dayLabel(a.date) + (a.leave === "half" ? " (half day)" : "")).join(", ")}${by.length ? ". Compensated by " + by.join(", ") : ""}.`, 8.5, MUTE); y += 2; }
 
   // outcome change dumbbells
   const rows = st.meas.filter(m => m.sc !== "mas" && m.last !== null);
@@ -204,6 +206,94 @@ function dataFor(pids, mon) {
   let score = null; try { const sc = M.scoreOf?.(who.name, mon); if (sc) score = { total: sc.total, pillars: sc.pillars, sessions: sc.sessions }; } catch {}
   return { f: "mp-weekly/1", at: new Date().toISOString(), week: mon, by: who, clinic: S.patients[pids[0]]?.clinic || "", sc: M.SC, fields: Object.fromEntries(Object.entries(M.FIELDS).map(([k, v]) => [k, v.name])), patients, log: { att, score } };
 }
+/* ---------- compensated report: sessions a therapist gave a colleague's patients while the colleague was away ---------- */
+function coverSessions(id, mon, forName, back = 0) {
+  const M = window.MP, end = M.addDays(mon, 6), from = M.addDays(mon, -back);
+  return Object.values(M.S.sessions).filter(s => s.patientId === id && s.cover && M.sameName(s.cover, forName) && s.date >= from && s.date <= end).sort((a, b) => a.date.localeCompare(b.date));
+}
+function buildCover(doc, pids, mon, forName, logo, clogos) {
+  const M = window.MP, S = M.S, who = M.who ? M.who().name : "";
+  const W = 210, H = 297, L = 14, R = W - 14, CW = R - L;
+  const groups = pids.map(id => ({ p: S.patients[id], ss: coverSessions(id, mon, forName) })).filter(g => g.p);
+  const all = groups.flatMap(g => g.ss), present = all.filter(s => s.attendance === "Present"), dates = all.map(s => s.date).sort();
+  const span = dates.length ? (dates[0] === dates[dates.length - 1] ? M.nice(dates[0]) : M.short(dates[0]) + " - " + M.nice(dates[dates.length - 1])) : M.short(mon) + " - " + M.nice(M.addDays(mon, 5));
+  const clinics = [...new Set(groups.map(g => g.p.clinic).filter(Boolean))];
+  let y = 0;
+  const font = (sz, st2 = "normal", col = INK) => { doc.setFont("helvetica", st2); doc.setFontSize(sz); doc.setTextColor(...col); };
+  const head = () => {
+    doc.setFillColor(...NAVY); doc.rect(0, 0, W, 30, "F");
+    doc.setFillColor(...YEL); doc.rect(0, 30, W * .45, 1.6, "F"); doc.setFillColor(...RED); doc.rect(W * .45, 30, W * .3, 1.6, "F"); doc.setFillColor(57, 208, 255); doc.rect(W * .75, 30, W * .25, 1.6, "F");
+    doc.setFillColor(255, 255, 255); doc.roundedRect(L, 4, 24.5, 22.4, 2.5, 2.5, "F");
+    if (logo) try { doc.addImage(logo, "JPEG", L + 2.75, 5.3, 19, 20.6); } catch {}
+    const cl = clinics.length === 1 ? clogos[clinics[0]] : null;
+    if (cl) try { const cw = Math.min(50, 18 * cl.r), ch = cw / cl.r, x = R - cw - 3; doc.setFillColor(255, 255, 255); doc.roundedRect(x - 3, 4, cw + 6, 22.4, 2.5, 2.5, "F"); doc.addImage(cl.d, "JPEG", x, 4 + (22.4 - ch) / 2, cw, ch); } catch {}
+    font(15, "bold", [255, 255, 255]); doc.text("COMPENSATED REPORT", L + 30, 13);
+    font(10, "normal", [205, 216, 226]); doc.text(T(`For ${forName}  |  by ${who}  |  ${span}`), L + 30, 19.5);
+    font(8.5, "normal", [170, 186, 200]); doc.text("Sessions given while a colleague was on leave", L + 30, 25);
+    y = 38;
+  };
+  const ensure = h => { if (y + h > H - 18) { doc.addPage(); head(); } };
+  const section = (title, sub) => { ensure(14); doc.setFillColor(...YEL); doc.rect(L, y - 3.6, 1.6, 5, "F"); font(11, "bold", NAVY); doc.text(T(title), L + 4, y); if (sub) { font(8, "normal", MUTE); doc.text(T(sub), R, y, { align: "right" }); } y += 5; };
+  const para = (s2, sz = 9.5, col = INK, indent = 0, lh = 4.4) => { font(sz, "normal", col); doc.splitTextToSize(T(s2), CW - indent).forEach(l => { ensure(lh); doc.text(l, L + indent, y); y += lh; }); };
+  const box = (x, yy, w2, h2, fill = SOFT) => { doc.setFillColor(...fill); doc.setDrawColor(...LINE); doc.roundedRect(x, yy, w2, h2, 2, 2, "FD"); };
+  const table = (rowsT, cols) => {
+    rowsT.forEach((r, ri) => {
+      const cells = r.map((v, ci) => doc.splitTextToSize(T(v), cols[ci] - 3));
+      const h = Math.max(6, ...cells.map(c => c.length * 3.8 + 2.4));
+      ensure(h); let x = L;
+      if (ri === 0) { doc.setFillColor(...NAVY); doc.rect(L, y, CW, h, "F"); } else if (ri % 2 === 0) { doc.setFillColor(...SOFT); doc.rect(L, y, CW, h, "F"); }
+      cells.forEach((c, ci) => { font(ri === 0 ? 7.8 : 8.2, ri === 0 || ci === 0 ? "bold" : "normal", ri === 0 ? [255, 255, 255] : INK); c.forEach((l, li) => doc.text(l, x + 2, y + 4.2 + li * 3.8)); x += cols[ci]; });
+      doc.setDrawColor(...LINE); doc.line(L, y + h, R, y + h); y += h;
+    });
+    y += 4;
+  };
+  head();
+  const info = [["Compensating therapist", who], ["Compensated for", forName], ["Dates", span], ["Clinic", clinics.map(c => c.split(",")[0]).join(", ")], ["Patients seen", String(groups.length)], ["Sessions attended", `${present.length} of ${all.length}`], ["Therapy minutes", String(present.reduce((t, s) => t + (Number(s.duration) || 0), 0))], ["Week", `${M.short(mon)} - ${M.nice(M.addDays(mon, 5))}`]];
+  box(L, y - 4, CW, 27);
+  info.forEach(([k, v], i) => { const x = L + 4 + (i % 2) * (CW / 2), yy = y + 1 + Math.floor(i / 2) * 5.6; font(8, "bold", MUTE); doc.text(T(k), x, yy); font(9, "normal", INK); doc.text(doc.splitTextToSize(T(v || "-"), CW / 2 - 44)[0] || "-", x + 40, yy); });
+  y += 28;
+  para(`${who} saw ${forName}'s patients while ${forName} was away. Every session below was recorded by ${who} in REPORTS. Please continue the plan from here.`, 9.2, INK); y += 3;
+  groups.forEach(({ p, ss }) => {
+    const F = M.FIELDS[p.field] || { name: "" };
+    ensure(30); section(p.name || "Patient", F.name);
+    para([p.caseId && "Case " + p.caseId, [p.age, p.sex].filter(Boolean).join(" / "), p.diagnosis, (p.clinic || "").split(",")[0]].filter(Boolean).join("  |  "), 8.6, MUTE); y += 1.5;
+    table([["Date", "Attendance", "Min", "Treatment given", "Response", "Notes"], ...ss.map(s => [M.short(s.date), s.attendance || "", s.attendance === "Present" ? String(s.duration || "") : "", Object.keys(s.acts || {}).filter(k => s.acts[k]).concat(s.actNotes ? [s.actNotes] : []).join(", "), s.status || "", s.remarks || ""])], [18, 21, 11, 50, 22, CW - 122]);
+    const meas = (M.measuresFor ? M.measuresFor(p) : []).map(m => ({ ...m, v: ss.filter(s => s.attendance === "Present" && s.scores && s.scores[m.k] !== undefined && s.scores[m.k] !== "") })).filter(m => m.v.length);
+    const lab = (m, v) => { const l = M.scoreLabel(m.sc, v); return l ? `${v} ${l}` : String(v); };
+    if (meas.length) table([["Outcome measure", "Scores this time (first -> latest)"], ...meas.map(m => [m.n, m.v.length > 1 ? `${lab(m, m.v[0].scores[m.k])} -> ${lab(m, m.v[m.v.length - 1].scores[m.k])}` : `${lab(m, m.v[0].scores[m.k])} (${M.short(m.v[0].date)})`])], [70, CW - 70]);
+    const pains = ss.filter(s => s.pain !== "" && s.pain !== undefined && s.pain !== null);
+    if (pains.length) para(`Pain (0-10): ${pains.map(s => M.short(s.date) + " " + s.pain).join(", ")}`, 8.6, INK);
+    const exS = [...ss].reverse().find(s => (s.exercises || []).some(x => x.name));
+    if (exS) table([["Exercises given (latest)", "Sets", "Reps", "Hold s", "Frequency", "Remarks"], ...exS.exercises.filter(x => x.name).map(x => [x.name, x.sets, x.reps, x.hold, x.freq, x.remarks])], [56, 14, 14, 15, 26, CW - 125]);
+    const ho = S.weeks[p.id + "_" + mon]?.handover;
+    if (ho) { const ls = doc.splitTextToSize(T(ho), CW - 8); ensure(ls.length * 4.2 + 10); box(L, y - 1, CW, ls.length * 4.2 + 8, [255, 255, 255]); font(8, "bold", NAVY); doc.text(T(`HANDOVER NOTE FOR ${forName.toUpperCase()}`), L + 4, y + 3.5); font(9.2, "normal", INK); ls.forEach((l, i) => doc.text(l, L + 4, y + 8 + i * 4.2)); y += ls.length * 4.2 + 11; }
+    y += 2;
+  });
+  ensure(26); y += 12; doc.setDrawColor(...MUTE); doc.line(L, y, L + 60, y); doc.line(R - 60, y, R, y); font(8, "normal", MUTE); doc.text("Compensating therapist signature", L, y + 4); doc.text("Clinical lead / admin signature", R - 60, y + 4);
+}
+function dataForCover(pids, mon, forName) {
+  const M = window.MP, S = M.S, who = M.who ? M.who() : { name: "" };
+  const patients = pids.map(id => {
+    const p = S.patients[id], all = Object.values(S.sessions).filter(s => s.patientId === id).sort((a, b) => a.date.localeCompare(b.date)), w = S.weeks[id + "_" + mon];
+    const first = all.find(s => s.scores && Object.keys(s.scores).length) || all[0] || null, present = all.filter(s => s.attendance === "Present");
+    return { p, meas: M.measuresFor ? M.measuresFor(p) : [], weeks: w ? { [mon]: w } : {}, sessions: coverSessions(id, mon, forName, 21),
+      first: first ? { date: first.date, scores: first.scores || {}, pain: first.pain ?? "" } : null,
+      totals: { sessions: all.length, present: present.length, minutes: present.reduce((t, s) => t + (Number(s.duration) || 0), 0), firstDate: all[0]?.date || "", lastDate: all.length ? all[all.length - 1].date : "" },
+      assess: M.assessFor ? M.assessFor(id) : [] };
+  });
+  const dates = pids.flatMap(id => coverSessions(id, mon, forName)).map(s => s.date).sort();
+  return { f: "mp-weekly/1", kind: "cover", at: new Date().toISOString(), week: mon, by: who, clinic: S.patients[pids[0]]?.clinic || "", cover: { for: forName, by: who.name, from: dates[0] || mon, to: dates[dates.length - 1] || mon }, sc: M.SC, fields: Object.fromEntries(Object.entries(M.FIELDS).map(([k, v]) => [k, v.name])), patients, log: { att: [], score: null } };
+}
+async function coverPacket(pids, mon, forName) {
+  const M = window.MP;
+  if (!pids.length) throw new Error("No patients to report");
+  await loadLib(); const logo = await loadLogo(), clogos = await loadClinicLogos();
+  const doc = new window.jspdf.jsPDF({ unit: "mm", format: "a4" });
+  buildCover(doc, pids, mon, forName, logo, clogos); footers(doc);
+  try { const who = M.who ? M.who().name : ""; doc.setProperties({ title: `MotionPlus compensated report ${mon}`, subject: `Compensated report for ${forName}`, author: who, creator: "REPORTS by MotionPlus Physio", keywords: await packData(dataForCover(pids, mon, forName)) }); } catch {}
+  const blob = doc.output("blob"); pids.forEach(id => M.audit?.("export-cover-pdf", id));
+  return blob;
+}
 async function packet(pids,mon){
     const M=window.MP;
     if(!pids.length)throw new Error("No final reports selected");
@@ -227,5 +317,5 @@ async function download(pids, mon) {
     await M.dl.save({ filename: name, data: blob }); M.toast("PDF downloaded");
   } catch (e) { M.toast(e?.code === "declined" ? "Download cancelled" : "PDF failed: " + (e?.message || e)); }
 }
-window.MPPDF = { download, packet };
+window.MPPDF = { download, packet, coverPacket };
 })();

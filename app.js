@@ -249,18 +249,18 @@ function render() {
 
 /* ---------- TODAY ---------- */
 function greet() { const h = new Date().getHours(); return h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening"; }
-function myClinicPatients() { return plist().filter(p => p.active !== false && inClinic(p)); }
+function myClinicPatients() { return plist().filter(p => p.active !== false && inClinic(p) && (!p.coverOnly || coverToday(p))); }
 function todayProgress() { const ps = myClinicPatients(), td = today(); const done = ps.filter(p => S.sessions[sessKey(p.id, td)]).length; return { ps, done, total: ps.length, pct: ps.length ? Math.round(done / ps.length * 100) : 100 }; }
 function vToday(){
  const td=today(),mon=monday(td),pr=todayProgress(),ps=pr.ps;
- const left=pr.total-pr.done, next=nextUnrecorded();
- const due=ps.filter(p=>weekStats(p,mon).rec.length&&!["submitted","reviewed"].includes(wkStatus(p.id,mon))).length;
+ const left=pr.total-pr.done, next=nextUnrecorded(), lvF=leaveOf()?.leave==="full";
+ const due=ps.filter(p=>!p.coverOnly&&weekStats(p,mon).rec.length&&!["submitted","reviewed"].includes(wkStatus(p.id,mon))).length+coverDue(mon);
  $("main").innerHTML=`<section class="daily">
  <div class="titlebar"><div><small>${esc(new Date().toLocaleDateString("en-IN",{weekday:"long",day:"numeric",month:"short"}))}</small><h1>Daily Records</h1></div><button id="addP" class="btn red">+ New patient</button></div>
  <div class="rounds"><div class="dial" style="--pc:${pr.total?pr.pct:0}%"><b>${pr.done}<small>/${pr.total}</small></b></div>
- <div class="roundtext"><small>${esc(clinicLabel())}</small><h2>${!pr.total?"No active patients":left?left+" record"+(left===1?"":"s")+" left":"All records complete"}</h2>
- ${next?`<button id="nextB" data-n="${esc(next.id)}">Record next · ${esc(pname(next))} →</button>`:'<button data-open="patients">View patients →</button>'}</div></div>
- <div class="pair"><button data-open="patients">👥 Patients</button><button data-open="reports">📝 Weekly reports${due?`<b>${due}</b>`:""}</button></div>
+ <div class="roundtext"><small>${esc(clinicLabel())}</small><h2>${lvF?"On leave today":!pr.total?"No active patients":left?left+" record"+(left===1?"":"s")+" left":"All records complete"}</h2>
+ ${next&&!lvF?`<button id="nextB" data-n="${esc(next.id)}">Record next · ${esc(pname(next))} →</button>`:'<button data-open="patients">View patients →</button>'}</div></div>
+ <div class="pair"><button data-open="patients">👥 Patients</button><button data-open="reports">📝 Weekly reports${due?`<b>${due}</b>`:""}</button><button type="button" id="cvB"${coverActive()?' class="on"':""}>🤝 Compensating</button></div>${leaveBar()}${coverBar()}
  <div class="ch"><h2>Today’s list</h2><span id="sync" class="${ready?"ok":""}"><i></i>${ready?(db?SAVED:"Offline"):"Connecting…"}</span></div>
  <input id="tq" type="search" aria-label="Search patients" placeholder="🔎  Name, case ID or diagnosis" value="${esc(ui.pq)}">
  <div class="filterbar">${["All","Pending","Done"].map((t,i)=>`<button aria-pressed="${(ui.filterDay||0)===i}" data-filter="${i}">${t} ${[pr.total,left,pr.done][i]}</button>`).join("")}</div>
@@ -273,7 +273,7 @@ function vToday(){
   }).sort((a,b)=>!!S.sessions[sessKey(a.id,td)]-!!S.sessions[sessKey(b.id,td)]);
   $("tList").innerHTML=rows.map(p=>{
    const s=S.sessions[sessKey(p.id,td)],id=esc(p.id);
-   return `<div class="caseRow"><button class="person" data-p="${id}" aria-label="View profile for ${esc(pname(p))}">${avatar(p)}<span><b>${esc(pname(p))}</b><small>${esc(p.diagnosis||FIELDS[p.field].name)}</small><small class="${s?"complete":"pending"}">${s?esc(s.attendance==="Present"?"Recorded":s.attendance||"Recorded"):"Pending"} · ${esc((p.clinic||"").split(",")[0])}</small></span></button>
+   return `<div class="caseRow"><button class="person" data-p="${id}" aria-label="View profile for ${esc(pname(p))}">${avatar(p)}<span><b>${esc(pname(p))}</b><small>${p.coverOnly||coverToday(p)?`<span class="cvTag">🤝 for ${esc(coverFor(p,td))}</span> · `:""}${esc(p.diagnosis||FIELDS[p.field].name)}</small><small class="${s?"complete":"pending"}">${s?esc(s.attendance==="Present"?"Recorded":s.attendance||"Recorded"):"Pending"} · ${esc((p.clinic||"").split(",")[0])}</small></span></button>
    <div><button class="btn sm ${s?"ghost":"red"}" data-s="${id}">${s?"Edit":"Record"}</button>${!s&&prevSession(p.id,td)?`<button class="quickDay" data-q="${id}">Quick log</button>`:""}</div></div>`;
   }).join("")||`<p class="empty">${!ready?"Loading…":!ps.length?"Add a patient to start recording.":q?"No matching patients.":ui.filterDay===1?"All records complete.":"No completed records yet."}</p>`;
  };
@@ -285,6 +285,7 @@ function vToday(){
   $("tq").addEventListener("input", e => { ui.pq = e.target.value; draw(); });
   $("tList").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; if (b.dataset.q) return quickLog(b.dataset.q); if (b.dataset.s) openSession(b.dataset.s, today()); if (b.dataset.p) go("patient", { pid: b.dataset.p }); });
   $("addP").addEventListener("click", () => openPatient(null));
+  $("cvB").onclick = openCover; bindBars();
   if ($("nextB")) $("nextB").onclick = () => quickLog($("nextB").dataset.n);
 }
 function vPoints(){
@@ -317,7 +318,7 @@ function vPatients() {
     const rows = ps.filter(p => (!f || p.field === f) && (!q || (p.name + " " + p.caseId + " " + p.diagnosis).toLowerCase().includes(q)));
     $("pList").innerHTML = rows.length ? rows.map(p => {
       const last = Object.values(S.sessions).filter(s => s.patientId === p.id && s.attendance === "Present").map(s => s.date).sort().pop();
-      return `<div class="it">${avatar(p)}<div class="who"><b>${esc(pname(p))} ${p.active === false ? '<span class="pill">Discharged</span>' : ""}</b><small>${esc(FIELDS[p.field].name)} · ${esc(p.clinic)}${p.caseId ? " · #" + esc(p.caseId) : ""}</small><small style="display:block">${esc(p.diagnosis || "")}</small></div><span class="note">Last seen: ${last ? esc(short(last)) : "—"}</span><button class="btn ghost sm" data-p="${esc(p.id)}">Open</button></div>`;
+      return `<div class="it">${avatar(p)}<div class="who"><b>${esc(pname(p))} ${p.active === false ? '<span class="pill">Discharged</span>' : ""}${p.coverOnly ? `<span class="pill a">🤝 for ${esc(coverName(p))}</span>` : ""}</b><small>${esc(FIELDS[p.field].name)} · ${esc(p.clinic)}${p.caseId ? " · #" + esc(p.caseId) : ""}</small><small style="display:block">${esc(p.diagnosis || "")}</small></div><span class="note">Last seen: ${last ? esc(short(last)) : "—"}</span><button class="btn ghost sm" data-p="${esc(p.id)}">Open</button></div>`;
     }).join("") : `<div class="empty">${ready ? "No patients match." : "Loading…"}</div>`;
   };
   draw();
@@ -346,8 +347,8 @@ function vPatient() {
   const recent = sess.filter(s => s.attendance === "Present").slice(0, 12).reverse();
   const palette = ["#ff3b47", "#39d0ff", "#ffd400", "#2fe39a", "#9b7bff", "#ff8a3d"];
   const series = meas.map((m, i) => ({ name: m.n, c: palette[i % 6], v: recent.map(s => norm(m.sc, s.scores?.[m.k])) })).filter(s => s.v.some(v => v !== null)).slice(0, 6);
-  $("main").innerHTML = header(`${avatar(p)} ${esc(pname(p))}`, `${clinicLogo(p.clinic, 26)} ${esc(FIELDS[p.field].name)} · ${esc(p.clinic)}${p.caseId ? " · Case #" + esc(p.caseId) : ""}`, `<button class="btn ghost" id="edP">Edit details</button><button class="btn ghost" id="rpP">Weekly report</button><button class="btn red" id="rcP">Record session</button>`) +
-  `<div class="two"><div>
+  $("main").innerHTML = header(`${avatar(p)} ${esc(pname(p))}`, `${clinicLogo(p.clinic, 26)} ${esc(FIELDS[p.field].name)} · ${esc(p.clinic)}${p.caseId ? " · Case #" + esc(p.caseId) : ""}`, `<button class="btn ghost" id="edP">Edit details</button><button class="btn ghost" id="rpP">${p.coverOnly ? "Compensated report" : "Weekly report"}</button><button class="btn red" id="rcP">Record session</button>`) +
+  `<div class="two"><div>${coverNote(p)}
    <div class="card"><div class="ch"><h2>Progress over recent sessions</h2><span class="note">% of each scale</span></div>${series.length ? lineChart(series, recent.map(s => short(s.date)), { label: "Outcome trend" }) + `<div class="row" style="gap:14px;margin-top:6px">${series.map(s => `<span class="note"><b style="color:${s.c}">●</b> ${esc(s.name)}</span>`).join("")}</div>` : '<p class="note">Scores will chart here once sessions are recorded.</p>'}</div>
    <div class="card"><div class="ch"><h2>Weekly average — last 8 weeks</h2></div>${lineChart([{ name: "Average score", c: "#39d0ff", v: tr.map(w => w.v) }, ...(FIELDS[p.field].pain ? [{ name: "Pain ×10", c: "#ff3b47", dash: 1, v: tr.map(w => w.pain === null ? null : w.pain * 10) }] : [])], tr.map(w => short(w.mon)), { label: "Weekly trend", h: 160 })}<p class="note">Blue: average outcome score${FIELDS[p.field].pain ? " · red dashed: average pain (0–10 shown ×10)" : ""}</p></div>
    ${assessCard(p)}
@@ -360,7 +361,8 @@ function vPatient() {
    ${guideCard(p, t, st)}
   </div></div>`;
   if ($("chatGo")) { $("chatGo").onclick = () => chatAsk(p); $("chatQ").onkeydown = e => { if (e.key === "Enter") chatAsk(p); }; }
-  $("edP").onclick = () => openPatient(p); $("rcP").onclick = () => openSession(p.id, today()); $("rpP").onclick = () => openReport(p.id, mon);
+  $("edP").onclick = () => openPatient(p); $("rcP").onclick = () => openSession(p.id, today()); $("rpP").onclick = () => p.coverOnly ? go("reports", { week: mon }) : openReport(p.id, mon);
+  if ($("mvP")) $("mvP").onclick = () => moveToMine(p);
   if ($("allH")) $("allH").onclick = () => { ui.allHist = true; vPatient(); };
   document.querySelector("tbody")?.addEventListener("click", e => { const tr = e.target.closest("tr[data-d]"); if (tr) openSession(p.id, tr.dataset.d); });
   bindGuide();
@@ -380,10 +382,13 @@ function bindGuide() { document.querySelectorAll("[data-topic]").forEach(b => b.
 /* patient dialog */
 let editing = null;
 const PF = { pName: "name", pCase: "caseId", pAge: "age", pDob: "dob", pSex: "sex", pField: "field", pClinic: "clinic", pTher: "therapist", pStart: "startDate", pInj: "injuryDate", pDx: "diagnosis", pG1: "goal1", pG2: "goal2", pG3: "goal3", pPlan: "plan", pTopic: "topic", pConsent: "consent" };
-function openPatient(p) {
-  editing = p?.id || null; $("pDlgT").textContent = p ? "Edit patient" : "New patient";
+let pcover = null;
+function openPatient(p, o = {}) {
+  editing = p?.id || null; pcover = !p && o.cover ? o.cover : null;
+  $("pDlgT").textContent = p ? "Edit patient" : pcover ? "Add patient · compensating for " + pcover.for : "New patient";
   for (const [i, k] of Object.entries(PF)) if (i !== "pConsent") $(i).value = p?.[k] ?? "";
   if (!p) { $("pClinic").value = (selClinics() || myClinics())[0] || CLINICS[0]; $("pTher").value = me(); $("pStart").value = today(); $("pField").value = "ped"; $("pPlan").value = "6"; }
+  if (pcover) { $("pTher").value = pcover.for; if (pcover.clinic) $("pClinic").value = pcover.clinic; }
   $("pTopicQ").value = p?.topic ? (LIB.find(x => x.id === p.topic)?.t || "") : "";
   $("pConsent").checked = !!p?.consent;
   $("pActive").checked = p ? p.active !== false : true; $("pTopicDrop").hidden = true; $("pDlg").showModal();
@@ -404,7 +409,13 @@ $("pForm").addEventListener("submit", async e => {
   for (const [i, k] of Object.entries(PF)) if (i !== "pConsent") p[k] = $(i).value.trim();
   p.active = $("pActive").checked; p.consent = $("pConsent").checked;
   if (!p.name) return $("pName").focus();
-  try { await db.doc("patients/" + p.id).set(p); S.patients[p.id] = p; $("pDlg").close(); toast("Patient saved"); if (!editing) go("patient", { pid: p.id }); else render(); }
+  const cov = !editing && pcover;
+  if (cov) { p.coverOnly = true; p.covers = [{ for: cov.for, by: me(), from: cov.from, to: cov.to }]; }
+  try {
+    await db.doc("patients/" + p.id).set(p); S.patients[p.id] = p; $("pDlg").close(); pcover = null;
+    if (cov) { toast(`Added for ${cov.for} 🤝 Record today's session`); if (coverToday(p)) openSession(p.id, today()); else go("today"); return; }
+    toast("Patient saved"); if (!editing) go("patient", { pid: p.id }); else render();
+  }
   catch (err) { toast("Could not save: " + (err.message || err)); }
 });
 
@@ -440,6 +451,7 @@ function drawSessionForm(p, dname) {
   $("sForm").innerHTML = `
   <div class="ch"><div><h2>${esc(dname || "")}</h2><span class="note">${d._saved ? "Saved record — you are editing it" : "New session record"} · recorded by ${esc(me() || d.therapist || "—")}</span></div><input type="date" id="sDate" value="${esc(d.date)}" style="max-width:180px"></div>
   ${!d._saved && prevSession(p.id, d.date) && !Object.keys(d.acts || {}).length && !(d.exercises || []).length ? `<div class="quick"><span>⚡ Same plan as last time (${esc(short(prevSession(p.id, d.date).date))})?</span><button type="button" class="btn sm red" id="cpLast">Copy last session</button></div>` : ""}
+  ${coverFor(p, d.date) ? `<div class="quick cvq"><span>🤝 Compensating for <b>${esc(coverFor(p, d.date))}</b> · this session goes into your compensated report</span></div>` : ""}
   <div class="sec">Attendance</div>
   <div class="row"><div class="chips" data-g="att">${ATT.map(a => `<button type="button" class="chip y" data-v="${a}" aria-pressed="${d.attendance === a}">${a}</button>`).join("")}</div><div class="f" style="width:150px"><label for="sDur">Minutes</label><input id="sDur" inputmode="numeric" value="${esc(d.duration)}" placeholder="45"></div></div>
   ${d.attendance !== "Present" ? `<div class="f" style="margin-top:14px"><label for="sRem">Reason / remarks</label><textarea id="sRem">${esc(d.remarks)}</textarea></div>` : `
@@ -510,6 +522,7 @@ async function saveSession(next) {
   if (!db || !draft) return;
   const d = JSON.parse(JSON.stringify(draft)); delete d._saved;
   d.exercises = (d.exercises || []).filter(x => (x.name || "").trim()); d.therapist = me() || d.therapist; d.updatedAt = new Date().toISOString();
+  const cf = coverFor(S.patients[d.patientId], d.date); if (cf) d.cover = cf;
   try {
     await db.doc("sessions/" + sessKey(d.patientId, d.date)).set(d); audit("edit-session", S.patients[d.patientId]); S.sessions[sessKey(d.patientId, d.date)] = d;
     window.VIBE?.confetti(60); buzz(30); draft = null;
@@ -578,12 +591,12 @@ function handoff(rows,mon){
  };
 }
 function vReports() {
-  const ps = plist().filter(p => inClinic(p) && (p.active !== false || weekStats(p, ui.week).rec.length));
+  const ps = plist().filter(p => !p.coverOnly && inClinic(p) && (p.active !== false || weekStats(p, ui.week).rec.length));
   const rows = ps.map(p => ({ p, st: weekStats(p, ui.week), rs: wkStatus(p.id, ui.week) })).filter(r => r.st.rec.length || r.rs !== "none");
   $("main").innerHTML = header("Weekly reports", "Write each patient's weekly notes and finalise them before sharing the PDF", weekPicker()) +
   `<div class="kpis"><div class="kpi"><span>Patients seen this week</span><b>${rows.length}</b></div><div class="kpi"><span>Not started</span><b>${rows.filter(r => r.rs === "none").length}</b></div><div class="kpi"><span>Drafts</span><b>${rows.filter(r => r.rs === "draft").length}</b></div><div class="kpi"><span>Finalised / reviewed</span><b>${rows.filter(r => ["submitted", "reviewed"].includes(r.rs)).length}</b></div></div>
-  <div class="handoff"><div><b>Weekly PDF → WhatsApp</b><div class="note">Final reports only · One clinic per packet · Check regional-language text in preview</div></div><button id="pack" class="btn red">Prepare for admin</button></div>  <div class="card"><div class="list" id="rList">${rows.length ? rows.map(({ p, st, rs }) => `<div class="it">${avatar(p)}<div class="who"><b>${esc(pname(p))}</b><small>${esc(FIELDS[p.field].name)} · ${st.att.length}/${st.planned} sessions · ${esc(p.therapist || "")}</small></div>${overallPill(st.overall)}${statusPill(rs)}<button class="btn ${rs === "none" || rs === "draft" ? "red" : "ghost"} sm" data-r="${esc(p.id)}">${rs === "none" ? "Write report" : rs === "draft" ? "Continue" : "View"}</button></div>`).join("") : `<div class="empty">${ready ? "No sessions recorded in this week yet." : "Loading…"}</div>`}</div></div>`;
-  bindWeek();handoff(rows,ui.week);
+  <div class="handoff"><div><b>Weekly PDF → WhatsApp</b><div class="note">Final reports only · One clinic per packet · Check regional-language text in preview</div></div><button id="pack" class="btn red">Prepare for admin</button></div>${coverRepCard(ui.week)}  <div class="card"><div class="list" id="rList">${rows.length ? rows.map(({ p, st, rs }) => `<div class="it">${avatar(p)}<div class="who"><b>${esc(pname(p))}</b><small>${esc(FIELDS[p.field].name)} · ${st.att.length}/${st.planned} sessions · ${esc(p.therapist || "")}</small></div>${overallPill(st.overall)}${statusPill(rs)}<button class="btn ${rs === "none" || rs === "draft" ? "red" : "ghost"} sm" data-r="${esc(p.id)}">${rs === "none" ? "Write report" : rs === "draft" ? "Continue" : "View"}</button></div>`).join("") : `<div class="empty">${ready ? "No sessions recorded in this week yet." : "Loading…"}</div>`}</div></div>`;
+  bindWeek();handoff(rows,ui.week);bindCoverRep(ui.week);
   $("rList").onclick = e => { const b = e.target.closest("[data-r]"); if (b) openReport(b.dataset.r, ui.week); };
 }
 function openReport(pid, mon, from) {
@@ -806,7 +819,266 @@ const team = () => Object.values(S.team).sort((a, b) => (a.name || "").localeCom
 const isAdmin = () => false; /* admin tools live in the separate admin app */
 const attKey = (d, n) => d + "_" + String(n || "").toLowerCase().replace(/[^a-z0-9]+/g, "-");
 const myAtt = (d = today()) => S.att[attKey(d, me())];
-function streak(end=today()) { let n = 0, d = end; if (!myAtt(d)) d = addDays(d, -1); for (let i = 0; i < 90; i++) { if (parse(d).getDay() === 0) { d = addDays(d, -1); continue; } if (S.att[attKey(d, me())]) { n++; d = addDays(d, -1); } else break; } return n; }
+/* ---------- leave & compensation ----------
+   Leave: attendance/<date>_<me> with leave "full" | "half" (+ coverBy, note). A full-day leave has no check-in.
+   Compensating: seeing a colleague's patients while they are away. Each such patient carries
+   covers [{ for, by, from, to }]; sessions recorded then carry cover: "<colleague>", and at the weekend
+   they go out as a compensated report (pdf.js coverPacket) that REPORTS Admin reads. */
+const nameKey = n => String(n || "").toLowerCase().replace(/^\s*dr\.?\s*/, "").replace(/[^a-z0-9]+/g, " ").trim();
+const sameName = (a, b) => { const x = nameKey(a).split(" ").filter(Boolean), y = nameKey(b).split(" ").filter(Boolean); if (!x.length || !y.length) return false; const [s, l] = x.length <= y.length ? [x, y] : [y, x]; return s.every(w => l.includes(w)); };
+const workedOn = a => !!a && a.leave !== "full";
+const leaveOf = (d = today()) => { const a = myAtt(d); return a?.leave ? a : null; };
+const COVER_MAX = 31;
+const rangeDays = (from, to) => { const out = []; for (let d = from; d && to && d <= to && out.length <= COVER_MAX; d = addDays(d, 1)) if (parse(d).getDay() !== 0) out.push(d); return out; };
+const dayLabel = d => parse(d).toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" });
+const spanLabel = (a, b) => a === b ? dayLabel(a) : `${short(a)} – ${short(b)}`;
+/* the compensation this phone is doing now or next (kept on this phone) */
+const coverPlan = () => { const c = store.get("mp.cover", null); return c && c.for && c.to >= today() && (!c.by || sameName(c.by, me())) ? c : null; };
+const coverActive = () => { const c = coverPlan(); return c && c.from <= today() ? c : null; };
+const myCovers = p => (p?.covers || []).filter(c => !c.by || sameName(c.by, me()));
+const coverOn = (p, d = today()) => myCovers(p).filter(c => c.from <= d && d <= c.to).pop() || null;
+const coverToday = p => !!coverOn(p);
+const coverName = p => (myCovers(p).slice(-1)[0] || (p?.covers || []).slice(-1)[0])?.for || p?.therapist || "";
+const coverFor = (p, d) => coverOn(p, d)?.for || (p?.coverOnly ? coverName(p) : "");
+const coverNames = () => [...new Set([...store.get("mp.coverNames", []), ...team().map(t => t.name)].filter(n => n && !sameName(n, me())))].slice(0, 30);
+const rememberName = n => { if (nameKey(n)) store.set("mp.coverNames", [n, ...store.get("mp.coverNames", []).filter(x => !sameName(x, n))].slice(0, 12)); };
+function coverGroups(mon) {
+  const end = addDays(mon, 6), g = {};
+  Object.values(S.sessions).forEach(s => {
+    if (!s.cover || s.date < mon || s.date > end || (s.therapist && me() && !sameName(s.therapist, me())) || !S.patients[s.patientId]) return;
+    const k = nameKey(s.cover), o = g[k] ||= { key: k, for: s.cover, pids: new Set(), ss: [], from: s.date, to: s.date };
+    o.pids.add(s.patientId); o.ss.push(s); if (s.date < o.from) o.from = s.date; if (s.date > o.to) o.to = s.date;
+  });
+  return Object.values(g).map(o => ({ ...o, pids: [...o.pids].sort((a, b) => (S.patients[a].name || "").localeCompare(S.patients[b].name || "")), present: o.ss.filter(s => s.attendance === "Present").length })).sort((a, b) => a.for.localeCompare(b.for));
+}
+const coverSentKey = (k, mon) => k + "|" + mon;
+const coverSent = (k, mon) => !!store.get("mp.coverSent", {})[coverSentKey(k, mon)];
+const markCoverSent = (k, mon) => store.set("mp.coverSent", { ...store.get("mp.coverSent", {}), [coverSentKey(k, mon)]: new Date().toISOString() });
+const coverDue = mon => coverGroups(mon).filter(o => !coverSent(o.key, mon)).length;
+
+/* leave */
+function openLeave() {
+  if (!ID || ID.owner) return toast("Set up your account first 🔒");
+  try { $("account").hidePopover(); } catch {}
+  const td = today(), cur = myAtt(td);
+  const L = { from: td, to: td, kind: "full", by: "", note: "", picked: false };
+  const autoKind = () => { if (L.picked) return; L.kind = L.from === td && cur?.inAt && !cur?.leave ? "half" : "full"; d.querySelectorAll("[data-lv]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.lv === L.kind))); };
+  const d = document.createElement("dialog"); d.className = "cvdlg"; d.setAttribute("aria-labelledby", "lvT");
+  const lo = monday(td), mine = () => Object.values(S.att).filter(a => a.leave && sameName(a.name, me()) && a.date >= lo).sort((a, b) => a.date.localeCompare(b.date));
+  const draw = () => {
+    const up = mine();
+    d.innerHTML = `<div class="ch"><h2 id="lvT">🌴 Leave</h2><button class="btn" id="lvX">Close</button></div>
+    <p class="note" style="margin:0 0 12px">Mark the days you are away. In an emergency you can add or change it later, any day until this week ends on Sunday. You are not checked in on leave days and your streak keeps going.</p>
+    <div class="grid2"><div class="f"><label for="lvFrom">From</label><input type="date" id="lvFrom" min="${lo}" value="${esc(L.from)}"></div><div class="f"><label for="lvTo">To</label><input type="date" id="lvTo" min="${lo}" value="${esc(L.to)}"></div></div>
+    <div class="chips" role="group" aria-label="Leave type" style="margin-top:12px">${[["full", "Full day"], ["half", "Half day"]].map(([k, l]) => `<button type="button" class="chip y" data-lv="${k}" aria-pressed="${L.kind === k}">${l}</button>`).join("")}</div>
+    <div class="f" style="margin-top:12px"><label for="lvBy">Who is compensating? <span class="note">optional</span></label><input id="lvBy" list="cvNames" value="${esc(L.by)}" placeholder="Colleague's name" autocomplete="off"></div>
+    <div class="f" style="margin-top:12px"><label for="lvNote">Note for admin <span class="note">optional</span></label><input id="lvNote" value="${esc(L.note)}" placeholder="e.g. Family function"></div>
+    <datalist id="cvNames">${coverNames().map(n => `<option value="${esc(n)}">`).join("")}</datalist>
+    <button class="btn red" id="lvGo" style="width:100%;margin-top:16px">Mark leave</button>
+    ${up.length ? `<div class="sec">Your leave</div><div class="cvlist">${up.map(a => `<div class="it"><div class="who"><b>${esc(dayLabel(a.date))}</b><small>${a.leave === "half" ? "Half day" : "Full day"}${a.coverBy ? " · " + esc(a.coverBy) + " compensating" : ""}</small></div><button type="button" class="btn ghost sm" data-unlv="${esc(a.date)}">Remove</button></div>`).join("")}</div>` : ""}`;
+  };
+  draw(); autoKind(); document.body.append(d); d.showModal(); d.onclose = () => d.remove();
+  d.oninput = e => { const t = e.target; if (t.id === "lvFrom") { L.from = t.value; if (L.to < L.from) { L.to = L.from; $("lvTo").value = L.to; } autoKind(); } if (t.id === "lvTo") L.to = t.value; if (t.id === "lvBy") L.by = t.value; if (t.id === "lvNote") L.note = t.value; };
+  d.onclick = async e => {
+    const t = e.target;
+    if (t.id === "lvX") return d.close();
+    const k = t.closest("[data-lv]"); if (k) { L.kind = k.dataset.lv; L.picked = true; d.querySelectorAll("[data-lv]").forEach(b => b.setAttribute("aria-pressed", String(b === k))); return buzz(10); }
+    const un = t.closest("[data-unlv]"); if (un) { await removeLeave(un.dataset.unlv); return draw(); }
+    if (t.id === "lvGo" && await saveLeave(L)) d.close();
+  };
+}
+async function saveLeave(L) {
+  if (!db || !ID) return false;
+  if (!L.from || !L.to || L.to < L.from) { toast("Check the dates"); return false; }
+  const td = today(), lo = monday(td);
+  if (L.from < lo) { toast(`Earlier weeks are closed. You can mark leave from Monday ${short(lo)}.`); return false; }
+  const days = rangeDays(L.from, L.to);
+  if (!days.length) { toast("Pick a working day (Monday to Saturday)"); return false; }
+  if (days.length > COVER_MAX) { toast(`Up to ${COVER_MAX} days at a time`); return false; }
+  const by = L.by.trim(), note = L.note.trim(); let n = 0, kept = 0;
+  for (const day of days) {
+    const k = attKey(day, ID.name), old = S.att[k];
+    /* a day with your own session records stays a working day (use Half day for it) */
+    if (L.kind === "full" && Object.values(S.sessions).some(x => x.date === day && x.attendance === "Present" && (!x.therapist || sameName(x.therapist, me())))) { kept++; continue; }
+    const doc = { ...(old || {}), date: day, name: ID.name, tid: ID.tid, uid: UID, clinic: old?.clinic || ID.clinic || ID.clinics?.[0] || "", leave: L.kind, coverBy: by, note, leaveAt: new Date().toISOString() };
+    if (L.kind === "full") { delete doc.in; delete doc.inAt; delete doc.out; delete doc.outAt; }
+    try { await db.doc("attendance/" + k).set(doc); S.att[k] = doc; n++; } catch (e) { toast("Leave not saved: " + (e.message || e)); return false; }
+  }
+  rememberName(by);
+  toast(n ? `🌴 Leave marked · ${n} day${n === 1 ? "" : "s"}${kept ? ` · ${kept} day${kept === 1 ? "" : "s"} with your session records kept as working (use Half day)` : ""}` : "You recorded sessions on those days, so they stay working days. Use Half day.");
+  buzz(20); render(); return !!n;
+}
+async function removeLeave(day) {
+  const k = attKey(day, me()), a = S.att[k]; if (!a?.leave || !db) return;
+  try {
+    if (a.inAt) { const doc = { ...a }; ["leave", "coverBy", "note", "leaveAt"].forEach(x => delete doc[x]); await db.doc("attendance/" + k).set(doc); S.att[k] = doc; }
+    else { await db.doc("attendance/" + k).delete(); delete S.att[k]; }
+  } catch (e) { return toast("Could not remove: " + (e.message || e)); }
+  toast("Leave removed"); render();
+  if (day === today()) setTimeout(autoCheckIn, 400);
+}
+
+/* compensating for a colleague */
+function coverCandidates(name) {
+  if (!nameKey(name)) return [];
+  return Object.values(S.patients).filter(p => canSee(p) && p.active !== false && ((p.covers || []).some(c => sameName(c.for, name)) || (!p.coverOnly && p.therapist && sameName(p.therapist, name) && !sameName(p.therapist, me()))))
+    .sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+}
+function openCover() {
+  if (!ID || ID.owner) return toast("Set up your account first 🔒");
+  try { $("account").hidePopover(); } catch {}
+  const td = today(), cur = coverPlan(), lo = monday(td), fromMin = cur && cur.from < lo ? cur.from : lo;
+  const C = cur ? { ...cur } : { for: "", from: td, to: td, clinic: ID.clinic || myClinics()[0] || "" };
+  let picked = null, touched = false;
+  const d = document.createElement("dialog"); d.className = "cvdlg"; d.setAttribute("aria-labelledby", "cvT");
+  const list = () => {
+    if (!nameKey(C.for)) return '<p class="note" style="margin:0">Type your colleague\'s name first.</p>';
+    const cs = coverCandidates(C.for), others = coverOthers(C, cs);
+    const seenIn = p => Object.values(S.sessions).some(x => x.patientId === p.id && x.date >= C.from && x.date <= C.to && (!x.therapist || sameName(x.therapist, me())));
+    if (!picked) picked = new Set(cs.filter(p => seenIn(p) || myCovers(p).some(c => sameName(c.for, C.for) && c.to >= C.from && c.from <= C.to) || (C.from >= today() && (p.covers || []).some(c => sameName(c.for, C.for)))).map(p => p.id));
+    const row = p => `<label><input type="checkbox" data-cvp="${esc(p.id)}"${picked.has(p.id) ? " checked" : ""}><span><b>${esc(pname(p))}</b><small class="note">${esc(FIELDS[p.field]?.name || "")}${seenIn(p) ? " · seen on these dates" : ""}</small></span></label>`;
+    return (cs.length ? cs.map(row).join("") : `<p class="note" style="margin:0">No patients of ${esc(C.for)} on this phone yet. Tap <b>${cur ? "Save" : "Start"}</b>, then <b>+ Patient</b> to add the ones you are seeing.</p>`)
+      + (others.length ? `<p class="note" style="margin:12px 0 2px">Already recorded them as your own? Tick only your colleague's patients:</p>${others.map(row).join("")}` : "");
+  };
+  d.innerHTML = `<div class="ch"><h2 id="cvT">🤝 I'm compensating</h2><button class="btn" id="cvX">Close</button></div>
+    <p class="note" style="margin:0 0 12px">Seeing a colleague's patients while they are on leave? Record their sessions as usual. At the weekend they go out as a <b>compensated report</b>, separate from your own weekly reports. In an emergency you can add this later, any day until this week ends on Sunday; sessions you already recorded on those dates move into the compensated report.</p>
+    <div class="f"><label for="cvFor">Compensating for</label><input id="cvFor" list="cvNames" value="${esc(C.for)}" placeholder="Colleague's name" autocomplete="off"></div>
+    <datalist id="cvNames">${coverNames().map(n => `<option value="${esc(n)}">`).join("")}</datalist>
+    <div class="grid2" style="margin-top:12px"><div class="f"><label for="cvFrom">From</label><input type="date" id="cvFrom" min="${fromMin}" value="${esc(C.from)}"></div><div class="f"><label for="cvTo">To</label><input type="date" id="cvTo" min="${lo}" value="${esc(C.to)}"></div></div>
+    ${myClinics().length > 1 ? `<div class="f" style="margin-top:12px"><label for="cvClinic">Clinic</label><select id="cvClinic">${opt(myClinics().map(c => [c, c.split(",")[0]]), C.clinic)}</select></div>` : ""}
+    <div class="sec">Their patients you are seeing</div><div id="cvList" class="cvlist">${list()}</div>
+    <div class="row" style="margin-top:16px;justify-content:space-between">${cur ? '<button type="button" class="btn ghost" id="cvStop">Stop compensating</button>' : "<span></span>"}<button type="button" class="btn red" id="cvGo">${cur ? "Save" : "Start"}</button></div>`;
+  document.body.append(d); d.showModal(); d.onclose = () => d.remove();
+  d.oninput = e => { const t = e.target; if (t.id === "cvFor") { C.for = t.value; picked = null; touched = false; $("cvList").innerHTML = list(); } if (t.id === "cvFrom") { C.from = t.value; if (C.to < C.from) { C.to = C.from; $("cvTo").value = C.to; } } if (t.id === "cvTo") C.to = t.value; if ((t.id === "cvFrom" || t.id === "cvTo") && nameKey(C.for)) { if (!touched) picked = null; $("cvList").innerHTML = list(); } };
+  d.onchange = e => { const t = e.target; if (t.dataset.cvp && picked) { touched = true; t.checked ? picked.add(t.dataset.cvp) : picked.delete(t.dataset.cvp); } if (t.id === "cvClinic") C.clinic = t.value; };
+  d.onclick = async e => {
+    const t = e.target;
+    if (t.id === "cvX") return d.close();
+    if (t.id === "cvStop") { await stopCover(); return d.close(); }
+    if (t.id !== "cvGo") return;
+    const who = C.for.trim();
+    if (!nameKey(who)) { toast("Type your colleague's name"); return $("cvFor").focus(); }
+    if (sameName(who, me())) return toast("That's you 🙂 Type the colleague you are compensating for");
+    if (!C.from || !C.to || C.to < C.from) return toast("Check the dates");
+    if (C.from < fromMin || C.to < lo) return toast(`Earlier weeks are closed. You can mark compensating from Monday ${short(lo)}.`);
+    if (rangeDays(C.from, C.to).length > COVER_MAX) return toast(`Up to ${COVER_MAX} days at a time`);
+    const pids = [...(picked || [])];
+    if (!await startCover({ ...C, for: who }, pids)) return;
+    d.close();
+    if (!pids.length && C.from <= today()) setTimeout(() => openPatient(null, { cover: coverPlan() }), 250);
+  };
+}
+/* your own patients with sessions on these dates (an emergency compensation recorded the usual way) */
+const coverOthers = (C, cs) => { const ids = new Set(cs.map(p => p.id)); return Object.values(S.patients).filter(p => canSee(p) && !ids.has(p.id) && !p.coverOnly && Object.values(S.sessions).some(x => x.patientId === p.id && x.date >= C.from && x.date <= C.to && (!x.therapist || sameName(x.therapist, me())))).sort((a, b) => (a.name || "").localeCompare(b.name || "")); };
+async function startCover(C, pids) {
+  if (!db) return false;
+  store.set("mp.cover", { for: C.for, by: me(), from: C.from, to: C.to, clinic: C.clinic || "", at: new Date().toISOString() });
+  rememberName(C.for);
+  const sel = new Set(pids), cands = coverCandidates(C.for), known = new Set(cands.map(p => p.id));
+  const extra = pids.map(id => S.patients[id]).filter(p => p && !known.has(p.id));
+  const lo = monday(today()), edFrom = C.from > lo ? C.from : lo; let moved = 0;
+  for (const p of [...cands, ...extra]) {
+    const on = sel.has(p.id);
+    const keep = (p.covers || []).filter(c => !(sameName(c.for, C.for) && (!c.by || sameName(c.by, me())) && c.to >= C.from && c.from <= C.to));
+    const np = { ...p, covers: on ? [...keep, { for: C.for, by: me(), from: C.from, to: C.to }] : keep };
+    if (on && !known.has(p.id)) { np.coverOnly = true; np.therapist = C.for; }   /* a colleague's patient first recorded as one of mine */
+    if (JSON.stringify(np) !== JSON.stringify(p)) { try { await db.doc("patients/" + p.id).set(np); S.patients[p.id] = np; } catch (e) { toast("Could not save: " + (e.message || e)); return false; } }
+    /* sessions already recorded on these dates (this week only) move into, or out of, the compensated report */
+    for (const x of Object.values(S.sessions)) {
+      if (x.patientId !== p.id || x.date < edFrom || x.date > C.to || (x.therapist && !sameName(x.therapist, me()))) continue;
+      const want = on ? C.for : (!np.coverOnly && x.cover && sameName(x.cover, C.for)) ? "" : (x.cover || "");
+      if ((x.cover || "") === want) continue;
+      const ns = { ...x }; if (want) ns.cover = want; else delete ns.cover;
+      try { await db.doc("sessions/" + sessKey(x.patientId, x.date)).set(ns); S.sessions[sessKey(x.patientId, x.date)] = ns; moved++; } catch {}
+    }
+  }
+  toast(`🤝 Compensating for ${C.for}${sel.size ? ` · ${sel.size} patient${sel.size === 1 ? "" : "s"}` : ""}${moved ? ` · ${moved} recorded session${moved === 1 ? "" : "s"} moved to the compensated report` : ""}`); buzz(20); render(); return true;
+}
+async function stopCover() {
+  const c = coverPlan(); if (!c) return;
+  const td = today(), yd = addDays(td, -1);
+  for (const p of Object.values(S.patients)) {
+    if (!myCovers(p).some(x => sameName(x.for, c.for) && x.to >= td)) continue;
+    const seen = !!S.sessions[sessKey(p.id, td)];
+    const next = (p.covers || []).map(x => sameName(x.for, c.for) && (!x.by || sameName(x.by, me())) && x.to >= td ? { ...x, to: seen ? td : yd } : x).filter(x => x.to >= x.from);
+    const np = { ...p, covers: next };
+    try { await db.doc("patients/" + p.id).set(np); S.patients[p.id] = np; } catch {}
+  }
+  store.set("mp.cover", null); toast("Compensation ended · Your compensated report is under Weekly reports"); render();
+}
+function coverBar() {
+  const c = coverPlan(); if (!c) return "";
+  const n = Object.values(S.patients).filter(p => canSee(p) && myCovers(p).some(x => sameName(x.for, c.for) && x.from <= c.to && x.to >= c.from)).length;
+  const now = c.from <= today();
+  return `<div class="cvbar"><span aria-hidden="true">🤝</span><div><b>Compensating for ${esc(c.for)}</b><small>${now ? (c.to === today() ? "Today" : "Until " + esc(dayLabel(c.to))) : "From " + esc(dayLabel(c.from))} · ${n} patient${n === 1 ? "" : "s"}</small></div>${now ? '<button type="button" class="btn sm red" id="cvAdd">+ Patient</button>' : ""}<button type="button" class="btn sm ghost" id="cvEdit">Edit</button></div>`;
+}
+function leaveBar() {
+  const a = leaveOf(); if (!a) return "";
+  return a.leave === "full" ? `<div class="cvbar lv"><span aria-hidden="true">🌴</span><div><b>You're on leave today</b><small>${a.coverBy ? esc(a.coverBy) + " is compensating" : "Rest well, see you soon"}</small></div><button type="button" class="btn sm" id="lvWork">I'm working today</button></div>`
+    : `<div class="cvbar lv"><span aria-hidden="true">🌴</span><div><b>Half-day leave today</b><small>${a.coverBy ? esc(a.coverBy) + " is compensating" : "Records for the rest of the day still count"}</small></div><button type="button" class="btn sm ghost" id="lvEdit">Leave</button></div>`;
+}
+function bindBars() {
+  if ($("cvAdd")) $("cvAdd").onclick = () => openPatient(null, { cover: coverPlan() });
+  if ($("cvEdit")) $("cvEdit").onclick = openCover;
+  if ($("lvWork")) $("lvWork").onclick = () => removeLeave(today());
+  if ($("lvEdit")) $("lvEdit").onclick = openLeave;
+}
+async function moveToMine(p) {
+  const np = { ...p, coverOnly: false, therapist: me() };
+  try { await db.doc("patients/" + p.id).set(np); S.patients[p.id] = np; toast("Moved to your patients ✅"); render(); } catch (e) { toast("Could not save: " + (e.message || e)); }
+}
+function coverHandoff(o, mon) {
+  if (!o) return;
+  const pts = o.pids.map(id => S.patients[id]).filter(Boolean), d = document.createElement("dialog");
+  d.className = "cvdlg"; d.setAttribute("aria-labelledby", "cxT");
+  d.innerHTML = `<div class="ch"><h2 id="cxT">🤝 Compensated report</h2><button class="btn" id="cxX">Close</button></div>
+  <p style="margin:0 0 4px">For <b>${esc(o.for)}</b> · ${esc(spanLabel(o.from, o.to))} · by ${esc(me())}</p>
+  <p class="note" style="margin:0 0 6px">${pts.length} patient${pts.length === 1 ? "" : "s"} · ${o.present} session${o.present === 1 ? "" : "s"}. Add a short handover note if you like, then share the PDF with the admin and with ${esc(o.for)}.</p>
+  ${pts.map(p => `<div class="f" style="margin-top:12px"><label for="ho_${esc(p.id)}">${esc(pname(p))} · handover note <span class="note">optional</span></label><textarea id="ho_${esc(p.id)}" data-ho="${esc(p.id)}" rows="2" placeholder="What you did and what to continue">${esc(S.weeks[p.id + "_" + mon]?.handover || "")}</textarea></div>`).join("")}
+  <button type="button" class="btn red" id="cxMake" style="width:100%;margin-top:16px">Prepare PDF</button><div id="cxRes" role="status"></div>`;
+  document.body.append(d); d.showModal();
+  let url = null; d.onclose = () => { if (url) URL.revokeObjectURL(url); d.remove(); };
+  d.oninput = () => { if (url) { URL.revokeObjectURL(url); url = null; $("cxRes").innerHTML = ""; $("cxMake").disabled = false; } };
+  d.onclick = async e => {
+    const t = e.target;
+    if (t.id === "cxX") return d.close();
+    if (t.id !== "cxMake") return;
+    const res = $("cxRes"); $("cxMake").disabled = true; res.textContent = "Creating your compensated report…";
+    try {
+      for (const p of pts) {
+        const v = (d.querySelector(`[data-ho="${CSS.escape(p.id)}"]`)?.value || "").trim(), k = p.id + "_" + mon, w = S.weeks[k];
+        if ((w?.handover || "") === v) continue;
+        const doc = { ...(w || { patientId: p.id, week: mon, clinic: p.clinic, field: p.field }), handover: v, handoverFor: o.for, handoverBy: me(), handoverAt: new Date().toISOString() };
+        await db.doc("weeks/" + k).set(doc); S.weeks[k] = doc;
+      }
+      const blob = await window.MPPDF.coverPacket(o.pids, mon, o.for);
+      const name = ("REPORTS Compensated " + me() + " for " + o.for + " " + mon).replace(/[^\p{L}\p{N} ._-]/gu, "").replace(/\s+/g, " ").trim() + ".pdf", file = new File([blob], name, { type: "application/pdf" });
+      url = URL.createObjectURL(blob);
+      res.innerHTML = `<p>${pts.length} patient${pts.length === 1 ? "" : "s"} · ${Math.ceil(blob.size / 1024)} KB</p>
+       <div class="row"><a class="btn" target="_blank" rel="noopener" href="${url}">Preview PDF</a><button type="button" class="btn" id="cxSave">Download PDF</button></div>
+       <label class="cxok"><input type="checkbox" id="cxOk"> I checked the PDF. It goes to the admin and to ${esc(o.for)} only.</label>
+       <button type="button" class="btn red" id="cxSend" disabled>Share via WhatsApp</button><p class="note" id="cxHelp">Choose WhatsApp, then the admin group or ${esc(o.for)}. If sharing is not available, download and attach the PDF in WhatsApp.</p>`;
+      const native = navigator.share && navigator.canShare?.({ files: [file] });
+      if (!native) $("cxSend").textContent = "Open WhatsApp · attach manually";
+      $("cxOk").onchange = ev => { $("cxSend").disabled = !ev.target.checked; };
+      $("cxSave").onclick = async () => { try { if (window.MP.dl) await window.MP.dl.save({ filename: name, data: blob }); else { const a = document.createElement("a"); a.href = url; a.download = name; a.click(); } markCoverSent(o.key, mon); } catch { $("cxHelp").textContent = "Download cancelled or unavailable. Try Preview PDF."; } };
+      $("cxSend").onclick = async () => {
+        if (!native) { markCoverSent(o.key, mon); window.open("https://web.whatsapp.com/", "_blank", "noopener,noreferrer"); return; }
+        try { await navigator.share({ files: [file] }); markCoverSent(o.key, mon); toast("Compensated report shared ✅"); } catch (er) { if (d.open) $("cxHelp").textContent = er.name === "AbortError" ? "Sharing cancelled." : "Download the PDF and attach it in WhatsApp."; }
+      };
+    } catch (er) { res.textContent = "Could not prepare the PDF. " + (er.message || er); $("cxMake").disabled = false; }
+  };
+}
+function coverNote(p) {
+  const cs = myCovers(p); if (!p.coverOnly && !cs.length) return "";
+  return `<div class="card cvnote"><div class="ch"><h3>🤝 Compensation</h3>${p.coverOnly ? '<button type="button" class="btn sm ghost" id="mvP">Move to my patients</button>' : ""}</div><p class="note" style="margin:0">${p.coverOnly ? `You are seeing ${esc(pname(p))} for <b>${esc(coverName(p))}</b>.` : `You also saw ${esc(pname(p))} while compensating.`}${cs.length ? " Dates: " + cs.map(c => esc(spanLabel(c.from, c.to)) + (p.coverOnly && sameName(c.for, coverName(p)) ? "" : " for " + esc(c.for))).join(", ") + "." : ""} These sessions go into your compensated report, not your weekly reports.${p.coverOnly ? " If this patient now stays with you, tap Move to my patients." : ""}</p></div>`;
+}
+function coverRepCard(mon) {
+  const cg = coverGroups(mon); if (!cg.length) return "";
+  return `<div class="card cvrep"><div class="ch"><h2>🤝 Compensated reports</h2><span class="note">Patients you saw for colleagues this week</span></div><div class="list">${cg.map(o => `<div class="it"><span class="av cvav" aria-hidden="true">🤝</span><div class="who"><b>For ${esc(o.for)}</b><small>${esc(spanLabel(o.from, o.to))} · ${o.pids.length} patient${o.pids.length === 1 ? "" : "s"} · ${o.present} session${o.present === 1 ? "" : "s"}</small></div>${coverSent(o.key, mon) ? '<span class="pill g">Shared</span>' : '<span class="pill a">To send</span>'}<button type="button" class="btn red sm" data-cv="${esc(o.key)}">${coverSent(o.key, mon) ? "Open" : "Prepare"}</button></div>`).join("")}</div><p class="note" style="margin:10px 0 0">Send each one to the admin and to the colleague you compensated for. No weekly notes needed.</p></div>`;
+}
+function bindCoverRep(mon) { const cg = coverGroups(mon); document.querySelectorAll("#main [data-cv]").forEach(b => b.onclick = () => coverHandoff(cg.find(o => o.key === b.dataset.cv), mon)); }
+function streak(end=today()) { let n = 0, d = end; if (!myAtt(d)) d = addDays(d, -1); for (let i = 0; i < 90; i++) { if (parse(d).getDay() === 0) { d = addDays(d, -1); continue; } const a = S.att[attKey(d, me())]; if (a?.leave === "full") { d = addDays(d, -1); continue; } if (a) { n++; d = addDays(d, -1); } else break; } return n; }
 /* MotionPlus Score — weekly points from five pillars, not patient count */
 const SHIFT = { default: "09:30" }; /* clinic start times; Jose can set per clinic */
 const shiftOf = c => SHIFT[c] || SHIFT.default;
@@ -831,7 +1103,7 @@ function scoreOf(name, mon = monday(today())) {
   let punctual = 0, onTime = 0, late = 0;
   days.forEach(d => { const a = S.att[attKey(d, name)]; if (!a?.inAt) return; const diff = clockMins(a.inAt) - mins(shiftOf(a.clinic)); if (diff <= 0) { punctual += 10; onTime++; } else if (diff <= 15) { punctual += 5; late++; } else late++; });
   /* 3 · regularity: days present, same-day records, reports on time */
-  const present = days.filter(d => S.att[attKey(d, name)]).length;
+  const present = days.filter(d => workedOn(S.att[attKey(d, name)])).length;
   const sameDay = mine.filter(s => (s.updatedAt || "").slice(0, 10) === s.date || !s.updatedAt).length;
   const repOnTime = Object.values(S.weeks).filter(w => w.week === mon && (w.submittedBy || "").toLowerCase() === n && w.submittedAt && w.submittedAt.slice(0, 10) <= addDays(mon, 6)).length;
   const regular = present * 8 + Math.min(30, sameDay * 2) + repOnTime * 10 + (streak(mon===monday(today())?today():addDays(mon,5)) >= 6 ? 15 : 0);
@@ -859,9 +1131,12 @@ function drawSide() {
   const x = { xp: scoreOf(me()).total }, lv = Math.min(LEVELS.length - 1, Math.floor(x.xp / 150));
   $("lvl").innerHTML = `<div class="r"><span>Level ${lv + 1}</span><span>🔥 ${streak()}</span></div><b>${LEVELS[lv]}</b><div class="xpbar"><i style="width:${(x.xp % 150) / 150 * 100}%"></i></div><div class="r" style="margin-top:6px"><span>${x.xp} pts this week</span><span>${150 - x.xp % 150} to next</span></div>`;
   const a = myAtt();
-  $("meCard").innerHTML = me() ? `<div class="mecard"><span class="av" style="background:var(--grad);color:#1a0708">${esc(initials(me()))}</span><div><b>${esc(me())} ${ID?.owner ? "" : "🔒"}</b><small>${a?.in ? (a.out ? `Out ${esc(a.out)}` : `In since ${esc(a.in)}`) : "Not checked in"}</small></div></div>
-   ${ID?.owner ? "" : a && !a.out ? '<button class="btn sm red" id="coB" style="width:100%;margin-top:8px">Check out for today 👋</button>' : !a ? '<button class="btn sm red" id="ciB" style="width:100%;margin-top:8px">Check in ⚡</button>' : ""}<div class="row" style="margin-top:6px"><button class="btn sm ghost" id="swB" style="flex:1">${ID?.owner ? "Team logins" : "My clinics"}</button>${ID?.owner ? "" : '<button class="btn sm ghost" id="pinB" title="Change my passcode" aria-label="Change my passcode">🔑</button>'}${OWNER && !ID?.owner ? '<button class="btn sm ghost" id="lgB" title="Team logins" aria-label="Team logins">👥</button>' : ""}<button class="btn sm ghost" id="hideB" title="${HIDE ? "Show patient names" : "Hide patient names"}" aria-label="Toggle patient names">${HIDE ? "🙈" : "👁️"}</button><button class="btn sm ghost" id="inB" title="Replay welcome" aria-label="Replay welcome intro">✨</button></div>` : '<button class="btn sm red" id="ciB">Set up my account 🔒</button>';
+  $("meCard").innerHTML = me() ? `<div class="mecard"><span class="av" style="background:var(--grad);color:#1a0708">${esc(initials(me()))}</span><div><b>${esc(me())} ${ID?.owner ? "" : "🔒"}</b><small>${a?.leave === "full" ? "On leave today 🌴" : a?.in ? (a.out ? `Out ${esc(a.out)}` : `In since ${esc(a.in)}`) + (a.leave ? " · half-day leave" : "") : a?.leave ? "Half-day leave · not checked in" : "Not checked in"}</small></div></div>
+   ${ID?.owner ? "" : a?.leave === "full" ? '<button class="btn sm" id="lvWork2" style="width:100%;margin-top:8px">I\'m working today</button>' : a?.inAt && !a.out ? '<button class="btn sm red" id="coB" style="width:100%;margin-top:8px">Check out for today 👋</button>' : !a?.inAt ? '<button class="btn sm red" id="ciB" style="width:100%;margin-top:8px">Check in ⚡</button>' : ""}
+   ${ID && !ID.owner ? '<div class="row" style="margin-top:6px"><button class="btn sm ghost" id="lvB" style="flex:1">🌴 Leave</button><button class="btn sm ghost" id="cvB2" style="flex:1">🤝 Compensating</button></div>' : ""}<div class="row" style="margin-top:6px"><button class="btn sm ghost" id="swB" style="flex:1">${ID?.owner ? "Team logins" : "My clinics"}</button>${ID?.owner ? "" : '<button class="btn sm ghost" id="pinB" title="Change my passcode" aria-label="Change my passcode">🔑</button>'}${OWNER && !ID?.owner ? '<button class="btn sm ghost" id="lgB" title="Team logins" aria-label="Team logins">👥</button>' : ""}<button class="btn sm ghost" id="hideB" title="${HIDE ? "Show patient names" : "Hide patient names"}" aria-label="Toggle patient names">${HIDE ? "🙈" : "👁️"}</button><button class="btn sm ghost" id="inB" title="Replay welcome" aria-label="Replay welcome intro">✨</button></div>` : '<button class="btn sm red" id="ciB">Set up my account 🔒</button>';
   if ($("coB")) $("coB").onclick = checkOut;
+  if ($("lvWork2")) $("lvWork2").onclick = () => { try { $("account").hidePopover(); } catch {} removeLeave(today()); };
+  if ($("lvB")) $("lvB").onclick = openLeave; if ($("cvB2")) $("cvB2").onclick = openCover;
   if ($("ciB")) $("ciB").onclick = () => ID ? openGate() : openSetup();
   if ($("swB")) $("swB").onclick = () => ID?.owner ? openLogins() : openSetup(true);
   if ($("pinB")) $("pinB").onclick = () => openPin("change");
@@ -1112,7 +1387,7 @@ async function saveClaim() {
 }
 let gsel = { clinic: "" };
 /* attendance is recorded automatically the first time the app opens each day — no daily login */
-function autoCheckIn() { if (!ID || ID.owner || myAtt()) return; gsel = { clinic: ID.clinic || ID.clinics[0] || "" }; if (gsel.clinic) checkIn(); }
+function autoCheckIn() { const a0 = myAtt(); if (!ID || ID.owner || a0?.inAt || a0?.leave === "full") return; gsel = { clinic: ID.clinic || ID.clinics[0] || "" }; if (gsel.clinic) checkIn(); }
 function openGate() {
   if (!ID || ID.owner) return;
   gsel = { clinic: ID.clinics.length === 1 ? ID.clinics[0] : (ID.clinic || "") };
@@ -1135,14 +1410,15 @@ function drawGate() {
 async function checkIn() {
   ID.clinic = gsel.clinic; store.set("mp.id", ID);
   $("clinic").value = "mine"; store.set("mp.clinic", "mine");
-  const k = attKey(today(), ID.name), now = new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" });
-  const doc = S.att[k] || { date: today(), name: ID.name, tid: ID.tid, uid: UID, clinic: ID.clinic, in: now, inAt: new Date().toISOString() };
-  try { if (db && !S.att[k]) { await db.doc("attendance/" + k).set(doc); S.att[k] = doc; } } catch (e) { toast("Attendance not saved: " + (e.message || e)); }
+  const k = attKey(today(), ID.name), now = new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }), old = S.att[k];
+  const doc = old?.inAt ? old : { ...(old || {}), date: today(), name: ID.name, tid: ID.tid, uid: UID, clinic: ID.clinic, in: now, inAt: new Date().toISOString() };
+  if (doc.leave === "full") ["leave", "coverBy", "note", "leaveAt"].forEach(x => delete doc[x]);
+  try { if (db && !old?.inAt) { await db.doc("attendance/" + k).set(doc); S.att[k] = doc; } } catch (e) { toast("Attendance not saved: " + (e.message || e)); }
   $("gate").hidden = true; buzz([20, 30, 20]); window.VIBE?.confetti(140);
   toast(`Checked in at ${doc.in} ✅`); render(); setTimeout(() => showBoost(), 700);
 }
 async function checkOut() {
-  const k = attKey(today(), me()), a = S.att[k]; if (!a) return;
+  const k = attKey(today(), me()), a = S.att[k]; if (!a?.inAt) return;
   const now = new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }); const doc = { ...a, out: now, outAt: new Date().toISOString() };
   try { if (db) await db.doc("attendance/" + k).set(doc); S.att[k] = doc; } catch (e) { return toast("Could not check out: " + (e.message || e)); }
   const td = today(), n = me().toLowerCase();
@@ -1806,5 +2082,6 @@ window.MP.saveAssessment = async (pid, tool, title, big, value, summary, items) 
 window.MP.assessFor = pid => Object.values(S.assess).filter(a => a.pid === pid).sort((a, b) => (a.at || "").localeCompare(b.at || ""));
 window.MP.toast = toast; window.MP.esc = esc; window.MP.norm = norm; window.MP.avg = avg;
 /* used by pdf.js to pack each weekly PDF's records for REPORTS Admin */
-window.MP.who = () => ({ name: me(), clinics: ID?.clinics || [] }); window.MP.measuresFor = measuresFor; window.MP.scoreOf = scoreOf;
+window.MP.who = () => ({ name: me(), clinics: ID?.clinics || [] }); window.MP.sameName = sameName; window.MP.dayLabel = dayLabel;
+window.MP.leaveDays = mon => Object.values(S.att).filter(a => a.leave && sameName(a.name, me()) && a.date >= mon && a.date <= addDays(mon, 5)).sort((a, b) => a.date.localeCompare(b.date)); window.MP.measuresFor = measuresFor; window.MP.scoreOf = scoreOf;
 })();

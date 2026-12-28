@@ -856,6 +856,26 @@ main .btn{white-space:normal}
 button:active{transform:scale(.98)}
 @media(max-width:360px){body main{padding-inline:11px}.rounds{padding:14px;gap:12px}.person .av{display:none}.titlebar .btn{padding:0 8px;font-size:12px}.pair button{font-size:12px}}
 .learnPage .pill,.g-read .pill{white-space:normal;max-width:100%;overflow-wrap:anywhere}.learnPage .gtabs button{padding:0 10px}
+.cvdlg{width:min(540px,95vw);max-height:90dvh;overflow:auto;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:20px;padding:20px}
+.cvdlg .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.cvdlg .cvlist label{display:flex;gap:12px;align-items:center;min-height:48px;padding:6px 2px;border-bottom:1px solid var(--line);cursor:pointer}
+.cvdlg .cvlist label span{display:grid;gap:1px}
+.cvdlg .cvlist input,.cvdlg .cxok input{width:22px;height:22px;min-height:22px;flex:none;accent-color:var(--pop)}
+.cvdlg .cxok{display:flex;gap:10px;align-items:center;min-height:46px;margin:8px 0}
+.cvdlg .cvlist .it{padding:10px 4px}
+.cvdlg textarea{min-height:64px}
+.cvdlg #cxRes .row{margin:8px 0}
+.cvbar{display:flex;align-items:center;gap:12px;background:color-mix(in srgb,var(--sun) 12%,var(--card));border:1px solid color-mix(in srgb,var(--sun) 35%,var(--line));border-radius:17px;padding:12px 14px;margin:0 0 14px}
+.cvbar.lv{background:color-mix(in srgb,var(--hot) 10%,var(--card));border-color:color-mix(in srgb,var(--hot) 32%,var(--line))}
+.cvbar>span{font-size:26px;flex:none}
+.cvbar>div{flex:1;min-width:0}.cvbar b{display:block;font-size:14.5px}.cvbar small{color:var(--mute);font-size:12.5px}
+.cvbar .btn{flex:none;min-height:42px;padding:0 12px;font-size:13px}
+.pair button.on{border-color:var(--sun);color:var(--sun)}
+.cvTag{color:var(--sun);font-weight:700}
+.quick.cvq{background:color-mix(in srgb,var(--sun) 14%,transparent);border-color:color-mix(in srgb,var(--sun) 42%,transparent)}
+.cvav{background:var(--soft)!important;font-size:18px}
+.cvnote{border-left:4px solid var(--sun)}
+.cvrep{border:1px solid color-mix(in srgb,var(--sun) 30%,var(--line))}
 </style>
 <script src="app.js"></script>
 <script src="pdf.js"></script>
