@@ -1,0 +1,16 @@
+{
+  "name": "REPORTS Admin by MotionPlus Physio",
+  "short_name": "REPORTS Admin",
+  "description": "Collect therapists' weekly reports and make monthly reports, discharge summaries and therapist reports.",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#14204a",
+  "theme_color": "#14204a",
+  "icons": [
+    { "src": "icons/admin-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/admin-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/admin-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

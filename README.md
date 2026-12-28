@@ -67,3 +67,15 @@ Outside Claude the database and AI features are unavailable, so the app runs in 
 ## Updating the live app
 
 After changing files here, ask Claude to update the MotionPlus Records artifact with them.
+
+## Admin app (laptop)
+
+**REPORTS Admin** is a separate app for Dr. Jose and clinic admins: https://josesyson-physio.github.io/REORTS/admin/
+
+- **Install:** open the link in Chrome or Edge on the laptop → **Install on this laptop** (or the install icon in the address bar). It has its own icon and passcode.
+- **Collect reports:** every weekly PDF a therapist shares on WhatsApp also carries that week's records (patients, sessions, weekly notes, check-ins and points), packed invisibly inside the PDF. Download the PDFs from WhatsApp on the laptop and drop them into **Add weekly PDFs**. The same file is never added twice.
+- **Make reports:** monthly progress reports, discharge summaries, progress reports for any dates, attendance summaries, therapist monthly reports and clinic monthly summaries, with the clinic letterhead. Edit any highlighted text, then **Print or save as PDF**. Saved copies stay under *Make reports*.
+- **Logs:** attendance (check-in/out), sessions, weekly PDFs received and admin activity, each downloadable as a spreadsheet (CSV).
+- **Privacy:** records stay only on that laptop (browser storage), behind a passcode with an automatic lock. Nothing is uploaded and there is no AI. Use **Settings → Download backup** every week.
+
+Admin files: `admin/index.html`, `admin/admin.css`, `admin/admin.js`, `admin/sw.js`, `admin/manifest.webmanifest`, `admin/icons/`. The PDF data is written by `pdf.js` (`MPDATA` in the PDF keywords).

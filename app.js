@@ -556,7 +556,7 @@ function handoff(rows,mon){
    try{
     const blob=await window.MPPDF.packet(chosen.map(p=>p.id),mon);
     if(version!==generation)return;
-    const name="REPORTS-"+mon+".pdf",file=new File([blob],name,{type:"application/pdf"});
+    const name=("REPORTS "+me()+" "+(chosen[0].clinic||"").split(",")[0]+" "+mon).replace(/[^\p{L}\p{N} ._-]/gu,"").replace(/\s+/g," ").trim()+".pdf",file=new File([blob],name,{type:"application/pdf"});
     url=URL.createObjectURL(blob);
     result.innerHTML=`<p>${chosen.length} report(s) · ${Math.ceil(blob.size/1024)} KB</p>
      <div class="row"><a class="btn" target="_blank" rel="noopener" href="${url}">Preview PDF</a><button class="btn" id="savePacket">Download PDF</button></div>
@@ -1805,4 +1805,6 @@ window.MP.saveAssessment = async (pid, tool, title, big, value, summary, items) 
 };
 window.MP.assessFor = pid => Object.values(S.assess).filter(a => a.pid === pid).sort((a, b) => (a.at || "").localeCompare(b.at || ""));
 window.MP.toast = toast; window.MP.esc = esc; window.MP.norm = norm; window.MP.avg = avg;
+/* used by pdf.js to pack each weekly PDF's records for REPORTS Admin */
+window.MP.who = () => ({ name: me(), clinics: ID?.clinics || [] }); window.MP.measuresFor = measuresFor; window.MP.scoreOf = scoreOf;
 })();

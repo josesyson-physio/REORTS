@@ -177,6 +177,33 @@ function footers(doc) {
   const n = doc.getNumberOfPages();
   for (let i = 1; i <= n; i++) { doc.setPage(i); doc.setDrawColor(...LINE); doc.line(14, 284, 196, 284); doc.setFont("helvetica", "normal"); doc.setFontSize(7.5); doc.setTextColor(...MUTE); doc.text("MotionPlus Physio  |  Confidential patient record", 14, 289); doc.text(`Page ${i} of ${n}`, 196, 289, { align: "right" }); }
 }
+/* ---------- data for REPORTS Admin: the same records, packed into the PDF's keywords (gzip + base64) ---------- */
+const b64 = u8 => { let s = ""; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
+async function packData(obj) {
+  const json = new TextEncoder().encode(JSON.stringify(obj));
+  try { if (window.CompressionStream) return "MPDATA1Z:" + b64(new Uint8Array(await new Response(new Blob([json]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer())); } catch {}
+  return "MPDATA1:" + b64(json);
+}
+function dataFor(pids, mon) {
+  const M = window.MP, S = M.S, end = M.addDays(mon, 6), from = M.addDays(mon, -21);
+  const who = M.who ? M.who() : { name: "" }, n = (who.name || "").toLowerCase();
+  const patients = pids.map(id => {
+    const p = S.patients[id], all = Object.values(S.sessions).filter(s => s.patientId === id).sort((a, b) => a.date.localeCompare(b.date));
+    const present = all.filter(s => s.attendance === "Present"), weeks = {};
+    for (let k = 0; k < 4; k++) { const m = M.addDays(mon, -7 * k), w = S.weeks[id + "_" + m]; if (w) weeks[m] = w; }
+    const first = all.find(s => s.scores && Object.keys(s.scores).length) || all[0] || null;
+    return {
+      p, meas: M.measuresFor ? M.measuresFor(p) : [], weeks,
+      sessions: all.filter(s => s.date >= from && s.date <= end),
+      first: first ? { date: first.date, scores: first.scores || {}, pain: first.pain ?? "" } : null,
+      totals: { sessions: all.length, present: present.length, minutes: present.reduce((t, s) => t + (Number(s.duration) || 0), 0), firstDate: all[0]?.date || "", lastDate: all.length ? all[all.length - 1].date : "" },
+      assess: M.assessFor ? M.assessFor(id) : []
+    };
+  });
+  const att = Object.values(S.att || {}).filter(a => (a.name || "").toLowerCase() === n && a.date >= from && a.date <= end);
+  let score = null; try { const sc = M.scoreOf?.(who.name, mon); if (sc) score = { total: sc.total, pillars: sc.pillars, sessions: sc.sessions }; } catch {}
+  return { f: "mp-weekly/1", at: new Date().toISOString(), week: mon, by: who, clinic: S.patients[pids[0]]?.clinic || "", sc: M.SC, fields: Object.fromEntries(Object.entries(M.FIELDS).map(([k, v]) => [k, v.name])), patients, log: { att, score } };
+}
 async function packet(pids,mon){
     const M=window.MP;
     if(!pids.length)throw new Error("No final reports selected");
@@ -184,6 +211,7 @@ async function packet(pids,mon){
     const doc = new window.jspdf.jsPDF({ unit: "mm", format: "a4" });
     pids.forEach((id, i) => { if (i) doc.addPage(); build(doc, M.S.patients[id], mon, logo, clogos); });
     footers(doc);
+    try { const who = M.who ? M.who().name : ""; doc.setProperties({ title: "MotionPlus weekly reports " + mon, subject: "Weekly patient reports", author: who, creator: "REPORTS by MotionPlus Physio", keywords: await packData(dataFor(pids, mon)) }); } catch {}
     const blob = doc.output("blob");  pids.forEach(id => M.audit?.("export-pdf", id));
     return blob;
 }
