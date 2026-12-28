@@ -92,17 +92,17 @@ const LOCK = { on: true, last: Date.now(), tries: 0, wait: 0 };
 ["pointerdown", "keydown", "wheel", "touchstart"].forEach(ev => addEventListener(ev, () => { LOCK.last = Date.now(); }, { passive: true }));
 setInterval(() => { if (!LOCK.on && Date.now() - LOCK.last > (setting("ui", { lock: 10 }).lock || 10) * 60000) lock(); }, 15000);
 const gate = $("#gate"), gateF = $("#gateF"), gateMsg = $("#gateMsg"), appEl = $("#app");
-function lock() { LOCK.on = true; appEl.hidden = true; appEl.inert = true; showGate("unlock"); }
+function lock() { LOCK.on = true; toastEl.classList.remove("on"); if($("#dlg").open) $("#dlg").close("no"); appEl.hidden = true; appEl.inert = true; showGate("unlock"); }
 function unlock() { LOCK.on = false; LOCK.last = Date.now(); gate.hidden = true; appEl.hidden = false; appEl.inert = false; render(true); }
 function showGate(mode) {
   gate.hidden = false; gateMsg.textContent = ""; gateF.dataset.mode = mode;
   const a = admin();
   if (mode === "create") {
-    $("#gateSub").textContent = "Set up this laptop. Records you add are saved only here.";
+    $("#gateSub").textContent = "Set up your administrator profile on this laptop.";
     $("#gateBody").innerHTML = `<div class="f"><label for="gName">Your name (for report signatures)</label><input id="gName" value="${esc(a.name)}" autocomplete="name"></div>
       <div class="f"><label for="gPin1">Choose a passcode (4–12 digits)</label><input id="gPin1" class="pin" type="password" inputmode="numeric" maxlength="12" autocomplete="new-password"></div>
       <div class="f"><label for="gPin2">Type it again</label><input id="gPin2" class="pin" type="password" inputmode="numeric" maxlength="12" autocomplete="new-password"></div>`;
-    $("#gateGo").textContent = "Save and open";
+    $("#gateGo").textContent = "Set up workspace";
     setTimeout(() => $("#gName")?.focus(), 50);
   } else {
     $("#gateSub").textContent = `Welcome back, ${a.name}. Enter your passcode.`;
@@ -265,8 +265,11 @@ async function importFiles(files) {
       if (seen) { out.push({ f, st: "a", msg: `Already added on ${nice(seen.added.slice(0, 10))}. Nothing changed.` }); continue; }
       const d = await unpack(u8);
       if (!d) { out.push({ f, st: "r", msg: "No REPORTS data inside this PDF. It was made before the update or by another app. Ask the therapist to open REPORTS once, then send the weekly PDF again." }); continue; }
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d.week)||ymd(parse(d.week))!==d.week||!Array.isArray(d.patients)) {
+        out.push({f, st:"r", msg:"Missing a valid week or patient list. Request a fresh export."});continue;
+      }
       const r = await merge(d, hash, f, u8);
-      out.push({ f, st: "g", msg: `${plural(r.names.length, "weekly report")} from ${esc(r.tname)} · ${esc(short(r.clinic))} · week of ${esc(weekLabel(r.week))}${r.nNew ? ` · ${plural(r.nNew, "new patient")}` : ""}`, names: r.names });
+      out.push({ f, st: "g", week:r.week, msg: `${plural(r.names.length, "weekly report")} from ${esc(r.tname)} · ${esc(short(r.clinic))} · week of ${esc(weekLabel(r.week))}${r.nNew ? ` · ${plural(r.nNew, "new patient")}` : ""}`, names: r.names });
     } catch (e) { out.push({ f, st: "r", msg: "Could not read this file: " + (e.message || e) }); }
   }
   return out;
@@ -316,9 +319,9 @@ const clinicList = () => { const s = new Set(); pats().forEach(p => p.clinic && 
 const lastBackup = () => store.get("set/backup")?.at;
 
 /* awaiting = active patients seen in the 4 weeks before, without this week's report */
-function weekBoard(w) {
-  const I = idx(), rows = {};
-  pats().filter(p => !isDischarged(p) && p.active !== false && !p.oneTime).forEach(p => {
+function weekBoard(w,clinic="") {
+  const I = idx(), rows = Object.create(null);
+  pats().filter(p => !isDischarged(p) && p.active !== false && !p.oneTime && (!clinic || p.clinic===clinic)).forEach(p => {
     const got = I.rcv.get(p.id)?.[w];
     const recent = sessOf(p.id).some(s => s.date >= addDays(w, -28) && s.date <= addDays(w, 6)) || Object.keys(I.rcv.get(p.id) || {}).some(m => m < w && m >= addDays(w, -28));
     if (!got && !recent) return;
@@ -329,42 +332,85 @@ function weekBoard(w) {
   return Object.values(rows).sort((a, b) => b.wait.length - a.wait.length || a.name.localeCompare(b.name));
 }
 
-function vHome() {
-  const all = pats(), I = idx();
-  if (!all.length) return `<div class="head"><div><h1>${greet()}, ${esc(admin().name)}</h1><p class="lead">Weekly reports from your therapists will appear here.</p></div></div>
-    <div class="card empty"><h2>Add your first weekly PDFs</h2><p>Every Saturday each therapist sends a weekly PDF on WhatsApp. Add those PDFs here and REPORTS Admin builds everything else.</p>
-    <div class="steps"><div><b>1. Save the PDFs</b>Open WhatsApp on this laptop and download each REPORTS PDF.</div><div><b>2. Drop them in</b>Drag the files into <i>Add weekly PDFs</i>. Many at once is fine.</div><div><b>3. Make reports</b>Monthly reports, discharge summaries and therapist reports are ready to print.</div></div>
-    <p style="margin-top:18px"><a class="btn red big" href="#import">Add weekly PDFs</a></p></div>`;
-  const weeks = [...new Set(store.all("rcv").map(r => r.mon))].sort().reverse();
-  const w = UI.week && weeks.includes(UI.week) ? UI.week : weeks[0] || monday(today());
-  const board = weekBoard(w), got = board.reduce((t, r) => t + r.got.length, 0), wait = board.reduce((t, r) => t + r.wait.length, 0);
-  const active = all.filter(p => !isDischarged(p)).length, mon = ym(today()), dis = all.filter(p => isDischarged(p) && ym(p.dischargeDate || "") === mon).length;
-  const pk = store.all("pkt").sort((a, b) => b.added.localeCompare(a.added)).slice(0, 6);
-  const lb = lastBackup(), stale = !lb || (Date.now() - new Date(lb)) > 7 * 864e5;
-  const prevMonth = ym(addDays(mon + "-01", -1));
-  const next = [];
-  if (wait) next.push(`<li><b>${plural(wait, "report")}</b> still to come for the week of ${esc(weekLabel(w))}. Remind the therapists listed below.</li>`);
-  if (new Date().getDate() <= 10 && I.months.includes(prevMonth)) next.push(`<li>Make the <a href="#reports" data-act="quickMonthly" data-m="${prevMonth}">${esc(monthName(prevMonth))} monthly reports</a>.</li>`);
-  if (stale) next.push(`<li>${lb ? `Last backup was ${esc(nice(lb.slice(0, 10)))}.` : "No backup yet."} <a href="#settings">Back up now</a> so nothing is lost if this laptop fails.</li>`);
-  return `<div class="head"><div><h1>${greet()}, ${esc(admin().name)}</h1><p class="lead">Weekly reports for <label for="wkSel" class="sr">Week</label><select id="wkSel" data-ui="week" style="width:auto;display:inline-block;min-height:36px;padding:4px 10px">${(weeks.length ? weeks : [w]).map(x => opt(x, weekLabel(x), w)).join("")}</select></p></div>
-    <a class="btn red big" href="#import"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v3h16v-3"/></svg>Add weekly PDFs</a></div>
-  <div class="tiles">
-    <div class="tile" style="--c:var(--grn)"><span>Reports received</span><b>${got}</b><small>week of ${esc(niceS(w))}</small></div>
-    <div class="tile" style="--c:${wait ? "var(--red)" : "var(--grn)"}"><span>Still to come</span><b>${wait}</b><small>${wait ? "see list below" : "all in"}</small></div>
-    <div class="tile" style="--c:var(--navy2)"><span>Active patients</span><b>${active}</b><small>${plural(clinicList().length, "clinic")}</small></div>
-    <div class="tile" style="--c:var(--yel)"><span>Discharged this month</span><b>${dis}</b><small>${esc(monthName(mon))}</small></div>
-  </div>
-  ${next.length ? `<div class="card" style="border-left:5px solid var(--yel)"><h2>Next steps</h2><ul style="margin:0;padding-left:20px;display:grid;gap:6px">${next.join("")}</ul></div>` : ""}
-  <div class="grid g2" style="margin-top:18px">
-    <section class="card"><h2>This week by therapist</h2>${board.length ? `<div class="tw"><table class="t"><caption class="sr">Weekly reports by therapist</caption><thead><tr><th scope="col">Therapist</th><th scope="col">Clinic</th><th scope="col" class="n">Received</th><th scope="col">Still to come</th></tr></thead><tbody>${board.map(r => `<tr><td><a class="rowlink" href="#therapist/${encodeURIComponent(slug(r.name))}">${esc(r.name)}</a></td><td>${esc([...r.clinics].join(", "))}</td><td class="n">${r.got.length}</td><td>${r.wait.length ? r.wait.map(p => `<a href="#patient/${encodeURIComponent(p.id)}">${esc(p.name)}</a>`).join(", ") : '<span class="chip g">All in</span>'}</td></tr>`).join("")}</tbody></table></div>` : '<p class="muted">No reports expected this week.</p>'}</section>
-    <section class="card"><h2>Make a report</h2><div class="quick">
-      <a href="#reports" data-act="rtype" data-t="monthly" style="--c:var(--red)"><b>Monthly reports</b><span>For one patient or a whole clinic</span></a>
-      <a href="#reports" data-act="rtype" data-t="discharge" style="--c:var(--grn)"><b>Discharge summary</b><span>When a patient finishes therapy</span></a>
-      <a href="#reports" data-act="rtype" data-t="therapist" style="--c:var(--navy2)"><b>Therapist report</b><span>Attendance, sessions and points</span></a>
-      <a href="#reports" data-act="rtype" data-t="progress" style="--c:var(--yel)"><b>Any other report</b><span>Progress, attendance, clinic summary</span></a>
-    </div></section>
-  </div>
-  <section class="card"><div class="row between"><h2>Recently added PDFs</h2><a href="#logs" data-act="logTab" data-t="pdf">See all</a></div>${pk.length ? `<div class="tw" style="margin-top:10px"><table class="t"><thead><tr><th scope="col">Added</th><th scope="col">From</th><th scope="col">Clinic</th><th scope="col">Week</th><th scope="col" class="n">Reports</th><th scope="col"><span class="sr">Open</span></th></tr></thead><tbody>${pk.map(k => `<tr><td>${esc(nice(k.added.slice(0, 10)))} <small>${esc(hm(k.added))}</small></td><td>${esc(k.by)}</td><td>${esc(short(k.clinic))}</td><td>${esc(weekLabel(k.week))}</td><td class="n">${k.pids.length}</td><td><button class="btn sm" data-act="openPdf" data-h="${esc(k.hash)}">Open PDF</button></td></tr>`).join("")}</tbody></table></div>` : '<p class="muted">None yet.</p>'}</section>`;
+const desk = {clinic:"", filter:"all", query:""};
+const marks = {
+ upload:"M4 14v6h16v-6M12 16V3m-5 5 5-5 5 5",
+ arrow:"M5 12h14m-6-6 6 6-6 6", search:"M16 16l5 5M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0",
+ monthly:"M3 5h18v16H3zM7 3v5m10-5v5M3 10h18M7 15l3 3 6-5",
+ discharge:"M12 3H4v18h8M9 12h12m-5-5 5 5-5 5",
+ therapist:"M4 21v-2c0-7 16-7 16 0v2M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0",
+ clinic:"M4 21V4h16v17M2 21h20M12 7v6m-3-3h6M10 21v-4h4v4",
+ progress:"M3 3v18h18M6 15l5-6 4 3 6-7",attendance:"M4 3h16v18H4zM7 8h10M7 12h10M7 16h6",
+ shield:"M12 2l8 3v6q0 7-8 11-8-4-8-11V5zM8 12l3 3 5-6"
+};
+const ico = key => `<svg class="mark" aria-hidden="true" viewBox="0 0 24 24"><path d="${marks[key]}"/></svg>`;
+function queueHTML(board,w){
+ const q=desk.query.trim().toLowerCase();
+ const matches=board.filter(r=>(desk.filter==="all"||(desk.filter==="pending"?r.wait.length:!r.wait.length)) &&
+  [r.name,...r.wait.map(p=>p.name),...r.got.map(p=>p.name)].some(x=>String(x||"").toLowerCase().includes(q)));
+ const patient=p=>`<a href="#patient/${encodeURIComponent(p.id)}">${esc(p.name||"Unnamed")}</a>`;
+ return matches.map(r=>{
+  const count=r.got.length+r.wait.length, pending=r.wait.length;
+  return `<details class="assignment" ${q?"open":""}><summary>
+   <span class="initial">${esc(r.name.replace(/^dr\.?\s*/i,"").split(/\s+/).slice(0,2).map(x=>x.charAt(0)).join("").toUpperCase())}</span>
+   <span class="person"><b>${esc(r.name)}</b><small>${esc([...r.clinics].join(" · "))}</small></span>
+   <span class="fraction">${r.got.length} / ${count}<progress value="${r.got.length}" max="${count}"></progress></span>
+   <span class="chip ${pending?"a":"g"}">${pending?pending+" pending":"Complete"}</span></summary>
+   <div class="cases">${pending?`<b>Awaiting reports</b><p>${r.wait.map(patient).join(" · ")}</p>`:""}
+   ${r.got.length?`<b>Received</b><p>${r.got.map(patient).join(" · ")}</p>`:""}
+   <div class="row between">${store.has("thr/"+slug(r.name))?`<a href="#therapist/${encodeURIComponent(slug(r.name))}">Therapist profile →</a>`:""}
+   ${pending?`<button class="btn sm" data-remind="${board.indexOf(r)}">Preview reminder</button>`:""}</div></div></details>`;
+ }).join("") || `<p class="noRows">${board.length?"No matches. Change the search or status.":"No expected reports in this selection."}</p>`;
+}
+function vHome(){
+ const all=pats(), current=monday(today()), dates=store.all("rcv").map(r=>r.mon).filter(Boolean);
+ const weeks=[...new Set([...dates,...Array.from({length:9},(_,i)=>addDays(current,-7*i))])].sort().reverse();
+ const w=weeks.includes(UI.week)?UI.week:dates.sort().reverse()[0]||current;
+ const clinics=clinicList();
+ if(!clinics.includes(desk.clinic)) desk.clinic="";
+ const board=weekBoard(w,desk.clinic), got=board.reduce((n,r)=>n+r.got.length,0),wait=board.reduce((n,r)=>n+r.wait.length,0);
+ const total=got+wait, pct=total?Math.round(got*100/total):0;
+ const pk=store.all("pkt").filter(p=>p.week===w&&(!desk.clinic||p.clinic===desk.clinic||p.pids.some(id=>P(id)?.clinic===desk.clinic))).sort((a,b)=>b.added.localeCompare(a.added)).slice(0,6);
+ const lb=lastBackup(), stale=!lb||Date.now()-new Date(lb)>7*864e5;
+ const done=board.filter(r=>!r.wait.length).length;
+ VIEW.after=()=>{
+  const show=()=>{$("#assignments").innerHTML=queueHTML(board,w)};
+  $("#scope").onchange=e=>{desk.clinic=e.target.value;desk.query="";desk.filter="all";render();$("#scope").focus()};
+  $("#currentWeek").onclick=()=>{UI.week=current;desk.filter="all";desk.query="";render()};
+  $("#q").oninput=e=>{desk.query=e.target.value;show()};
+  $$(".statusBar button").forEach(b=>b.onclick=()=>{
+   desk.filter=b.dataset.status;
+   $$(".statusBar button").forEach(a=>a.setAttribute("aria-pressed",String(b===a)));show();
+  });
+  $("#assignments").onclick=async e=>{
+   const el=e.target.closest("[data-remind]");if(!el||LOCK.on)return;
+   const r=board[Number(el.dataset.remind)];
+   const msg=`Hello ${r.name}, please check the weekly reports for ${weekLabel(w)}${desk.clinic?" at "+desk.clinic:""}. We are awaiting ${plural(r.wait.length,"report")}. Please send the final REPORTS PDF or let us know if no report is due. Thank you.`;
+   if(await ask("Review reminder",`<p>${esc(msg)}</p><p class="small muted">Only the count is included. Copy and send it yourself.</p>`,"Copy text")&&!LOCK.on){
+    try{await navigator.clipboard.writeText(msg);toast("Reminder copied")}catch{await ask("Copy manually",`<textarea readonly aria-label="Reminder">${esc(msg)}</textarea>`,"Done")}
+   }
+  };
+  $("#homeFiles").onchange=e=>{if(e.target.files.length)doImport([...e.target.files])};
+ };
+ return `<div class="deskTop"><div><span class="eyebrow">OPERATIONS　 /　 ${esc(admin().name)}</span><h1>Weekly overview</h1></div>
+ <div class="row"><select id="scope" aria-label="Clinic">${opt("","All clinics",desk.clinic)}${clinics.map(c=>opt(c,c,desk.clinic)).join("")}</select>
+ <button class="btn primary" data-act="homeFiles">${ico("upload")}Import PDFs</button><input id="homeFiles" type="file" class="sr" tabindex="-1" accept=".pdf,application/pdf" multiple></div></div>
+ <div class="period"><select id="wkSel" aria-label="Reporting week" data-ui="week">${weeks.map(d=>opt(d,weekLabel(d),w)).join("")}</select>
+ <button id="currentWeek" class="btn sm" ${current===w?"disabled":""}>This week</button>
+ <a href="#settings" class="backup ${stale?"stale":""}">${ico("shield")}${lb?"Last backup · "+esc(nice(lb.slice(0,10))):"No backup yet"} →</a></div>
+ ${!all.length?`<div class="welcome"><div><span class="eyebrow">GET STARTED</span><h2>Bring in your first weekly reports</h2><p>Save the therapists’ REPORTS PDFs from WhatsApp. Drop them anywhere here or select multiple files.</p></div><a class="btn" href="#import">Import guide →</a></div>`:""}
+ <div class="indicators">
+ <div class="metric heroMetric"><div class="meter" style="--pct:${pct}%"><span>${total?pct+"%":"–"}</span></div><div><small>Weekly coverage</small><b>${got} of ${total}</b></div></div>
+ ${[["Received",got,"patient reports"],["Pending",wait,"estimated from activity"],["Therapists",board.length,done+" complete"]].map(([label,value,note])=>`<div class="metric"><small>${label}</small><b>${value}</b><span>${note}</span></div>`).join("")}</div>
+ <div class="deskBody"><section class="card workload">
+ <div class="row between"><h2>Therapist follow-up</h2><div class="statusBar">${[["all","All"],["pending","Pending"],["done","Complete"]].map(([k,t])=>`<button data-status="${k}" aria-pressed="${desk.filter===k}">${t}</button>`).join("")}</div></div>
+ <div class="query">${ico("search")}<input type="search" id="q" value="${esc(desk.query)}" placeholder="Find a therapist or patient" aria-label="Find a therapist or patient"><kbd>/</kbd></div>
+ <div id="assignments">${queueHTML(board,w)}</div>
+ <p class="hint">Expand a row to review patients. Pending counts use recent activity over four prior weeks and the selected week. Confirm before following up.</p>
+ </section><section class="card build"><h2>Create a report</h2>
+ ${RTYPES.map(([key,label])=>`<a href="#reports" data-act="deskReport" data-t="${key}" data-week="${esc(w)}"><i>${ico(key)}</i><b>${esc(label)}</b>${ico("arrow")}</a>`).join("")}
+ <p class="hint">Choose the date range and review the selection before printing.</p></section></div>
+  <section class="card"><div class="row between"><h2>Latest PDFs for this week</h2><a href="#logs" data-act="logTab" data-t="pdf">All imports →</a></div>${pk.length ? `<div class="tw" style="margin-top:10px"><table class="t"><thead><tr><th scope="col">Added</th><th scope="col">From</th><th scope="col">Clinic</th><th scope="col">Week</th><th scope="col" class="n">Reports</th><th scope="col"><span class="sr">Open</span></th></tr></thead><tbody>${pk.map(k => `<tr><td>${esc(nice(k.added.slice(0, 10)))} <small>${esc(hm(k.added))}</small></td><td>${esc(k.by)}</td><td>${esc(short(k.clinic))}</td><td>${esc(weekLabel(k.week))}</td><td class="n">${k.pids.length}</td><td><button class="btn sm" data-act="openPdf" data-h="${esc(k.hash)}">Open PDF</button></td></tr>`).join("")}</tbody></table></div>` : '<p class="muted">None yet.</p>'}</section>`;
 }
 
 function vImport() {
@@ -385,12 +431,14 @@ function impResults() {
   const res = UI.imp; if (!res) return "";
   if (res === "busy") return `<div class="card"><p>Reading the PDFs…</p></div>`;
   const ok = res.filter(r => r.st === "g").length;
-  return res.map(r => `<div class="card"><span class="dot ${r.st === "g" ? "" : r.st}"></span><div><b>${esc(r.f.name)}</b><p style="margin:2px 0 0">${r.st === "g" ? "Added: " + r.msg : esc(r.msg)}</p>${r.names?.length ? `<p class="muted small" style="margin:2px 0 0">${esc(r.names.join(", "))}</p>` : ""}</div></div>`).join("") + (ok ? `<p class="row"><a class="btn primary" href="#home">See this week</a><a class="btn" href="#patients">Open patients</a></p>` : "");
+  const duplicate = res.filter(r => r.st === "a").length;
+  return `<div class="batch"><b>Import results</b><span class="chip g">${ok} added</span><span class="chip">${duplicate} duplicate</span><span class="chip r">${res.length-ok-duplicate} unreadable</span><a href="#home">Review coverage →</a></div>` + res.map(r => `<div class="card"><span class="dot ${r.st === "g" ? "" : r.st}"></span><div><b>${esc(r.f.name)}</b><p style="margin:2px 0 0">${r.st === "g" ? "Added: " + r.msg : esc(r.msg)}</p>${r.names?.length ? `<p class="muted small" style="margin:2px 0 0">${esc(r.names.join(", "))}</p>` : ""}</div></div>`).join("") + (ok ? `<p class="row"><a class="btn primary" href="#home">See this week</a><a class="btn" href="#patients">Open patients</a></p>` : "");
 }
 async function doImport(files) {
+  if(UI.imp === "busy") return toast("An import is already running. Try again when it finishes.");
   UI.imp = "busy"; if (location.hash === "#import") { const b = $("#impRes"); if (b) b.innerHTML = impResults(); }
   const res = await importFiles(files);
-  UI.imp = res;
+  UI.imp = res; if(res.some(x=>x.st==="g")){UI.week=res.filter(x=>x.st==="g").map(x=>x.week).sort().pop()||"";desk.clinic="";desk.query="";desk.filter="all";}
   if (location.hash !== "#import") go("import"); else render();
   const ok = res.filter(r => r.st === "g").length;
   toast(ok ? `Added ${plural(ok, "PDF")}` : "Nothing new was added");
@@ -533,7 +581,7 @@ const RTYPES = [
   ["clinic", "Clinic monthly summary", "Patients, sessions and therapists for one clinic in a month."]
 ];
 function candidates() {
-  const t = UI.rType, months = idx().months, m = UI.rMonth && months.includes(UI.rMonth) ? UI.rMonth : months[0] || ym(today());
+  const t = UI.rType, months = idx().months, m = UI.rMonth || months[0] || ym(today());
   const [mf, mt] = monthRange(m), from = UI.rFrom || mf, to = UI.rTo || mt;
   if (t === "therapist") return { m, from, to, items: therList().map(x => ({ id: x.slug, label: x.name, sub: (x.clinics || []).map(short).join(" · "), on: therStats(x, mf, mt).att.length + therStats(x, mf, mt).present.length > 0 })) };
   if (t === "clinic") return { m, from, to, items: clinicList().map(c => ({ id: c, label: short(c), sub: c, on: pats().some(p => p.clinic === c && sessOf(p.id).some(s => s.date >= mf && s.date <= mt)) })) };
@@ -550,7 +598,7 @@ function vReports() {
   <section class="card"><h2>Saved documents</h2>${saved.length ? `<div class="tw"><table class="t"><thead><tr><th scope="col">Document</th><th scope="col">Saved</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>${saved.map(s => `<tr><td><a class="rowlink" href="#editor" data-act="openSaved" data-id="${esc(s.id)}">${esc(s.title)}</a></td><td>${esc(nice(s.at.slice(0, 10)))} ${esc(hm(s.at))}</td><td><div class="row end"><button class="btn sm" data-act="openSaved" data-id="${esc(s.id)}">Open</button><button class="btn sm ghost" data-act="delSaved" data-id="${esc(s.id)}">Delete</button></div></td></tr>`).join("")}</tbody></table></div>` : '<p class="muted">Documents you save from the report screen appear here, ready to print again.</p>'}</section>`;
 }
 function reportBody() {
-  const t = UI.rType, c = candidates(), months = idx().months;
+  const t = UI.rType, c = candidates(), months = [...new Set([c.m,...idx().months])].sort().reverse();
   if (!pats().length && !therList().length) return `<div class="card empty"><h2>Nothing to report yet</h2><p>Add weekly PDFs first.</p><p><a class="btn red" href="#import">Add weekly PDFs</a></p></div>`;
   const monthSel = `<div class="f"><label for="rM">Month</label><select id="rM" data-ui="rMonth">${(months.length ? months : [c.m]).map(x => opt(x, monthName(x), c.m)).join("")}</select></div>`;
   const dates = `<div class="f"><label for="rF">From</label><input id="rF" type="date" data-ui="rFrom" value="${esc(c.from)}"></div><div class="f"><label for="rT">To</label><input id="rT" type="date" data-ui="rTo" value="${esc(c.to)}"></div>`;
@@ -804,6 +852,14 @@ function ask(title, body, ok = "OK", cancel = "Cancel") {
 
 /* ---------- actions ---------- */
 const ACT = {
+  homeFiles: () => $("#homeFiles")?.click(),
+  deskReport: el => {
+    const w=el.dataset.week, t=el.dataset.t;
+    Object.assign(UI,{rType:t,rPick:null,rMonth:ym(w),rFrom:w,rTo:addDays(w,5),rClinic:desk.clinic,rTher:""});
+    if(t==="clinic" && desk.clinic) UI.rPick={t,ids:[desk.clinic]};
+    if(t==="therapist" && desk.clinic) UI.rPick={t,ids:therList().filter(x=>x.clinics?.includes(desk.clinic)).map(x=>x.slug)};
+    go("reports");
+  },
   openPdf: async el => { const b = await store.getFile(el.dataset.h); if (!b) return toast("This PDF is not on this laptop (restored without PDFs)."); window.open(URL.createObjectURL(b), "_blank", "noopener"); },
   rtype: el => { UI.rType = el.dataset.t; UI.rPick = null; go("reports"); },
   quickMonthly: el => { UI.rType = "monthly"; UI.rMonth = el.dataset.m; UI.rPick = null; go("reports"); },
@@ -855,7 +911,7 @@ document.addEventListener("change", e => {
   const el = e.target;
   if (el.matches("[data-pick]")) { const ids = $$("[data-pick]").filter(x => x.checked).map(x => x.dataset.pick); UI.rPick = { t: UI.rType, ids }; const b = $('[data-act="makeMany"]'); if (b) { b.disabled = !ids.length; b.textContent = `Make ${plural(ids.length, "report")}`; } return; }
   if (!el.matches("[data-ui]")) return;
-  const k = el.dataset.ui; UI[k] = el.value;
+  const k = el.dataset.ui; UI[k] = el.value; if(k==="week"){desk.query="";desk.filter="all";}
   if (k === "rType" || k === "rMonth" || k === "rClinic" || k === "rTher" || k === "rFrom" || k === "rTo") UI.rPick = null;
   const fid = el.id;
   VIEW.refresh ? VIEW.refresh() : render();
@@ -863,7 +919,7 @@ document.addEventListener("change", e => {
 });
 document.addEventListener("input", e => { if (e.target.matches("[data-ui=pq]")) { UI.pq = e.target.value; VIEW.refresh?.(); } });
 document.addEventListener("keydown", e => {
-  if (LOCK.on) return;
+  if (LOCK.on || $("#dlg").open) return;
   if (e.key === "/" && !/input|textarea|select/i.test(document.activeElement?.tagName || "") && !document.activeElement?.isContentEditable) { const q = $("#q"); if (q) { e.preventDefault(); q.focus(); } }
 });
 $("#lockB").onclick = () => lock();

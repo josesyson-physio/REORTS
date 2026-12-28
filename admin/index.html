@@ -18,14 +18,28 @@
 
 <!-- passcode screen -->
 <div id="gate" role="dialog" aria-modal="true" aria-labelledby="gateT">
+  <div class="entry">
+   <div class="cover">
+    <div class="mast"><img src="icons/admin-192.png" width="46" height="46" alt="">MotionPlus Physio</div>
+    <div><span class="eyebrow">ADMIN WORKSPACE</span><h2>Weekly records.<br><em>One clear view.</em></h2></div>
+    <svg viewBox="0 0 430 186" class="coverArt" aria-hidden="true">
+     <g fill="none" stroke="#94c9eb" opacity=".18"><path d="M0 30H430M0 70H430M0 110H430M0 150H430M40 0V180M100 0V180M160 0V180M220 0V180M280 0V180M340 0V180M400 0V180"/></g>
+     <g transform="translate(78 8) rotate(-9 132 83)"><rect x="-16" y="7" width="255" height="155" rx="16" fill="#6085ff"/></g>
+     <rect x="84" y="13" width="255" height="155" rx="16" fill="#e0f0ff"/>
+     <path stroke="#15395d" stroke-width="8" stroke-linecap="round" d="M108 37H185"/><path stroke="#aac6da" stroke-width="5" stroke-linecap="round" d="M108 53h122M108 140h97M225 140h32"/>
+     <path d="M4 118H90l20-22 24 15 30-42 27 46 27-17h19l13-25 17 39 22-17h137" fill="none" stroke="#0bbfa6" stroke-linejoin="round" stroke-width="6"/>
+     <circle cx="332" cy="53" r="35" fill="#a1f4cf"/><path d="M316 52l11 11 21-22" fill="none" stroke="#083b4b" stroke-width="6" stroke-linecap="round"/>
+    </svg>
+    <small>Records stay on this laptop. Back up regularly.</small>
+   </div>
   <form id="gateF" class="gate-box" autocomplete="off">
-    <img src="icons/admin-192.png" alt="" width="84" height="84">
+    <span class="eyebrow">ADMIN ACCESS</span>
     <h1 id="gateT">REPORTS Admin</h1>
     <p id="gateSub" class="muted">by MotionPlus Physio</p>
     <div id="gateBody"></div>
     <p id="gateMsg" class="gate-msg" role="alert"></p>
     <button class="btn primary big" id="gateGo" type="submit">Open</button>
-  </form>
+  </form></div>
 </div>
 
 <div id="app" class="app" hidden>
@@ -35,12 +49,12 @@
       <span><b>REPORTS Admin</b><small>by MotionPlus Physio</small></span>
     </a>
     <nav id="nav" aria-label="Main">
-      <a href="#home" data-r="home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>Home</a>
-      <a href="#import" data-r="import"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v3h16v-3"/></svg>Add weekly PDFs</a>
+      <a href="#home" data-r="home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>Overview</a>
+      <a href="#import" data-r="import"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v3h16v-3"/></svg>Import PDFs</a>
       <a href="#patients" data-r="patients"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5M16 4.5a3.5 3.5 0 0 1 0 7M18.5 14.8c1.6.8 2.6 2.5 3 5.2"/></svg>Patients</a>
       <a href="#therapists" data-r="therapists"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8v4H8zM5 7h14v14H5zM9 12h6M12 9v6"/></svg>Therapists</a>
-      <a href="#reports" data-r="reports"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 2h9l5 5v15H6zM14 2v6h6M9 13h8M9 17h6"/></svg>Make reports</a>
-      <a href="#logs" data-r="logs"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 10h16M4 15h10M4 20h7"/></svg>Logs</a>
+      <a href="#reports" data-r="reports"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 2h9l5 5v15H6zM14 2v6h6M9 13h8M9 17h6"/></svg>Report builder</a>
+      <a href="#logs" data-r="logs"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 10h16M4 15h10M4 20h7"/></svg>Activity logs</a>
       <a href="#settings" data-r="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>Settings</a>
     </nav>
     <div class="side-foot">
