@@ -78,7 +78,7 @@ After changing files here, ask Claude to update the MotionPlus Records artifact 
 
 ## Backup key (forgotten passcode)
 
-Each phone makes one backup key (like `K7QM-4TRA`) the first time the passcode is set, shows it once, and keeps it under 🔑 Key in the account menu. It travels inside every weekly PDF, so REPORTS Admin shows it on the therapist's page (hidden until **Show backup key**). If a therapist forgets the passcode, they tap **Use my backup key** on the passcode or lock screen, type the key, and choose a new passcode; their records stay on the phone.
+Each phone quietly makes one backup key (like `K7QM-4TRA`) when the passcode is set; the app does not show it. It travels inside every weekly PDF, so REPORTS Admin shows it on the therapist's page (hidden until **Show backup key**) and prints all keys on one sheet (**Therapists → Backup keys PDF**). If a therapist forgets the passcode, they tap **Use my backup key** on the passcode or lock screen, type the key Dr. Jose gives them, and choose a new passcode; their records stay on the phone.
 
 ## Admin app (laptop)
 

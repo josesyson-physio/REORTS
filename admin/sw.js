@@ -1,6 +1,6 @@
 /* REPORTS Admin — works offline once opened. Pages load fresh when online; other files come from this laptop
    and refresh in the background. Bump VERSION when files change. */
-const VERSION = "reports-admin-v5";
+const VERSION = "reports-admin-v6";
 const SHELL = ["./", "index.html", "admin.css", "admin.js", "manifest.webmanifest", "icons/admin-192.png", "icons/admin-512.png", "icons/admin-180.png",
   "../logo.jpg", "../logos/motionrehab.jpg", "../logos/rewire.jpg", "../logos/smart.jpg", "../logos/uniquorn.jpg"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });

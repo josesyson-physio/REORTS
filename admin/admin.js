@@ -587,7 +587,7 @@ function therStats(t, from, to) {
 function vTherapists() {
   const ts = therList(), m = ym(today()), [from, to] = monthRange(m);
   if (!ts.length) return `<div class="head"><div><h1>Therapists</h1></div></div><div class="card empty"><h2>No therapists yet</h2><p>Each therapist appears when you add their first weekly PDF.</p><p><a class="btn red" href="#import">Add weekly PDFs</a></p></div>`;
-  return `<div class="head"><div><h1>Therapists</h1><p class="lead">This month so far: ${esc(monthName(m))}. Open a therapist for their logs and monthly report.</p></div></div>
+  return `<div class="head"><div><h1>Therapists</h1><p class="lead">This month so far: ${esc(monthName(m))}. Open a therapist for their logs and monthly report.</p></div><button class="btn" data-act="keysPdf">Backup keys PDF (${ts.filter(t => t.rec).length} of ${ts.length})</button></div>
   <div class="grid g3">${ts.map(t => { const s = therStats(t, from, to); return `<a class="card" href="#therapist/${encodeURIComponent(t.slug)}" style="text-decoration:none;color:inherit;display:grid;gap:8px">
     <div class="row between"><h2>${esc(t.name)}</h2><span class="chip">${esc(t.lastAt ? "PDF " + niceS(t.lastAt.slice(0, 10)) : "")}</span></div>
     <p class="muted small" style="margin:0">${esc((t.clinics || []).map(short).join(" · "))}</p>
@@ -918,6 +918,13 @@ function ask(title, body, ok = "OK", cancel = "Cancel") {
 
 /* ---------- actions ---------- */
 const ACT = {
+  keysPdf: () => {
+    const ts = therList();
+    $("#print").innerHTML = `<article class="doc">${letterhead("")}<h1>Therapist backup keys</h1><p>For a forgotten app passcode: on the phone tap <b>Use my backup key</b>, type the key, then choose a new passcode. Keep this sheet private.</p>
+    <table class="dt"><thead><tr><th>Therapist</th><th>Clinics</th><th>Backup key</th><th>Received</th></tr></thead><tbody>${ts.map(t => `<tr><td>${esc(t.name)}</td><td>${esc((t.clinics || []).map(short).join(", "))}</td><td style="font:700 12pt ui-monospace,monospace;letter-spacing:.08em">${esc(t.rec || "not yet")}</td><td>${t.recAt ? esc(nice(t.recAt.slice(0, 10))) : "after their next weekly PDF"}</td></tr>`).join("")}</tbody></table>
+    <p class="muted small">A key opens only that therapist's own phone. A new phone starts empty, so it needs a new setup.</p>${foot()}</article>`;
+    log("print", "Printed the backup keys sheet"); window.print();
+  },
   showKey: el => { const t = store.get("thr/" + el.dataset.id); if (!t?.rec) return; const o = $("#keyOut"); o.textContent = t.rec; o.hidden = false; el.hidden = true; log("key", `Viewed the backup key of ${t.name}`); },
   homeFiles: () => $("#homeFiles")?.click(),
   deskReport: el => {

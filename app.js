@@ -1133,14 +1133,13 @@ function drawSide() {
   const a = myAtt();
   $("meCard").innerHTML = me() ? `<div class="mecard"><span class="av" style="background:var(--grad);color:#1a0708">${esc(initials(me()))}</span><div><b>${esc(me())} ${ID?.owner ? "" : "🔒"}</b><small>${a?.leave === "full" ? "On leave today 🌴" : a?.in ? (a.out ? `Out ${esc(a.out)}` : `In since ${esc(a.in)}`) + (a.leave ? " · half-day leave" : "") : a?.leave ? "Half-day leave · not checked in" : "Not checked in"}</small></div></div>
    ${ID?.owner ? "" : a?.leave === "full" ? '<button class="btn sm" id="lvWork2" style="width:100%;margin-top:8px">I\'m working today</button>' : a?.inAt && !a.out ? '<button class="btn sm red" id="coB" style="width:100%;margin-top:8px">Check out for today 👋</button>' : !a?.inAt ? '<button class="btn sm red" id="ciB" style="width:100%;margin-top:8px">Check in ⚡</button>' : ""}
-   ${ID && !ID.owner ? '<div class="row" style="margin-top:6px"><button class="btn sm ghost" id="lvB" style="flex:1">🌴 Leave</button><button class="btn sm ghost" id="recB" aria-label="My backup key">🔑 Key</button><button class="btn sm ghost" id="cvB2" style="flex:1">🤝 Compensating</button></div>' : ""}<div class="row" style="margin-top:6px"><button class="btn sm ghost" id="swB" style="flex:1">${ID?.owner ? "Team logins" : "My clinics"}</button>${ID?.owner ? "" : '<button class="btn sm ghost" id="pinB" title="Change my passcode" aria-label="Change my passcode">🔑</button>'}${OWNER && !ID?.owner ? '<button class="btn sm ghost" id="lgB" title="Team logins" aria-label="Team logins">👥</button>' : ""}<button class="btn sm ghost" id="hideB" title="${HIDE ? "Show patient names" : "Hide patient names"}" aria-label="Toggle patient names">${HIDE ? "🙈" : "👁️"}</button><button class="btn sm ghost" id="inB" title="Replay welcome" aria-label="Replay welcome intro">✨</button></div>` : '<button class="btn sm red" id="ciB">Set up my account 🔒</button>';
+   ${ID && !ID.owner ? '<div class="row" style="margin-top:6px"><button class="btn sm ghost" id="lvB" style="flex:1">🌴 Leave</button><button class="btn sm ghost" id="cvB2" style="flex:1">🤝 Compensating</button></div>' : ""}<div class="row" style="margin-top:6px"><button class="btn sm ghost" id="swB" style="flex:1">${ID?.owner ? "Team logins" : "My clinics"}</button>${ID?.owner ? "" : '<button class="btn sm ghost" id="pinB" title="Change my passcode" aria-label="Change my passcode">🔑</button>'}${OWNER && !ID?.owner ? '<button class="btn sm ghost" id="lgB" title="Team logins" aria-label="Team logins">👥</button>' : ""}<button class="btn sm ghost" id="hideB" title="${HIDE ? "Show patient names" : "Hide patient names"}" aria-label="Toggle patient names">${HIDE ? "🙈" : "👁️"}</button><button class="btn sm ghost" id="inB" title="Replay welcome" aria-label="Replay welcome intro">✨</button></div>` : '<button class="btn sm red" id="ciB">Set up my account 🔒</button>';
   if ($("coB")) $("coB").onclick = checkOut;
   if ($("lvWork2")) $("lvWork2").onclick = () => { try { $("account").hidePopover(); } catch {} removeLeave(today()); };
   if ($("lvB")) $("lvB").onclick = openLeave; if ($("cvB2")) $("cvB2").onclick = openCover;
   if ($("ciB")) $("ciB").onclick = () => ID ? openGate() : openSetup();
   if ($("swB")) $("swB").onclick = () => ID?.owner ? openLogins() : openSetup(true);
   if ($("pinB")) $("pinB").onclick = () => openPin("change");
-  if ($("recB")) $("recB").onclick = () => { ensureRec().then(showRec); };
   if ($("lgB")) $("lgB").onclick = openLogins;
   if ($("hideB")) $("hideB").onclick = () => { HIDE = !HIDE; store.set("mp.hide", HIDE); toast(HIDE ? "Patient names hidden 🙈" : "Patient names shown"); render(); };
   if ($("inB")) $("inB").onclick = () => window.VIBE?.intro(() => {});
@@ -1246,7 +1245,6 @@ const recNorm = x => String(x || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 async function ensureRec() {
   if (!db || !UID || !ID || ID.owner) return; if (!VAULT) await loadVault(); if (!VAULT) return;
   if (!VAULT.rec) { const doc = { ...VAULT, rec: newRec() }; try { await db.doc("vault/" + UID).set(doc); VAULT = doc; } catch { return; } }
-  if (!store.get("mp.recShown." + UID, false)) showRec();
 }
 function showRec() {
   if (!VAULT?.rec) return; try { $("account").hidePopover(); } catch {}
@@ -1273,7 +1271,7 @@ function openPin(mode, after) {
     <form id="pinF" autocomplete="off">${pinFields(set)}<p id="pinMsg" class="note" style="min-height:22px;font-weight:600;margin:10px 0 0"></p>
     <button class="checkin" id="pinGo">${set ? "Save my passcode 🔑" : "Unlock 🔓"}</button></form>
     ${mode === "change" ? '<p style="margin-top:12px"><button class="btn sm ghost" id="pinX" type="button">Cancel</button></p>' : ""}
-    ${set ? "" : '<p class="note" style="margin-top:14px">Forgot it? <button type="button" class="btn sm ghost" id="pinForgot">Use my backup key</button></p><form id="recF" hidden autocomplete="off"><input id="recIn" class="pinbox" autocapitalize="characters" spellcheck="false" placeholder="Backup key, e.g. K7QM-4TRA" aria-label="Backup key"><p id="recMsg" class="note" style="min-height:22px;font-weight:600;margin:8px 0 0">Dr. Jose has your key. Ask him to read it to you.</p><button class="checkin" id="recGo">Check key</button></form>'}</div>`;
+    ${set ? "" : '<p class="note" style="margin-top:14px">Forgot it? <button type="button" class="btn sm ghost" id="pinForgot">Use my backup key</button></p><form id="recF" hidden autocomplete="off"><input id="recIn" class="pinbox" autocapitalize="characters" spellcheck="false" placeholder="Backup key, e.g. K7QM-4TRA" aria-label="Backup key"><p id="recMsg" class="note" style="min-height:22px;font-weight:600;margin:8px 0 0">Ask Dr. Jose for your backup key.</p><button class="checkin" id="recGo">Check key</button></form>'}</div>`;
   setTimeout(() => $("pin1")?.focus(), 60);
   if ($("pinX")) $("pinX").onclick = () => { g.hidden = true; };
   if ($("pinForgot")) $("pinForgot").onclick = () => { $("pinF").hidden = true; $("pinForgot").parentElement.hidden = true; $("recF").hidden = false; setTimeout(() => $("recIn").focus(), 30); };
