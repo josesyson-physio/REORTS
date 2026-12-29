@@ -96,7 +96,7 @@ const LOCK = { on: true, last: Date.now(), tries: 0, wait: 0 };
 setInterval(() => { if (!LOCK.on && Date.now() - LOCK.last > (setting("ui", { lock: 10 }).lock || 10) * 60000) lock(); }, 15000);
 const gate = $("#gate"), gateF = $("#gateF"), gateMsg = $("#gateMsg"), appEl = $("#app");
 function lock() { LOCK.on = true; toastEl.classList.remove("on"); if($("#dlg").open) $("#dlg").close("no"); appEl.hidden = true; appEl.inert = true; showGate("unlock"); }
-function unlock() { LOCK.on = false; LOCK.last = Date.now(); gate.hidden = true; appEl.hidden = false; appEl.inert = false; render(true); }
+function unlock() { LOCK.on = false; LOCK.last = Date.now(); gate.hidden = true; appEl.hidden = false; appEl.inert = false; render(true); setTimeout(() => scanFolder(), 600); }
 function showGate(mode) {
   gate.hidden = false; gateMsg.textContent = ""; gateF.dataset.mode = mode;
   const a = admin();
@@ -156,9 +156,11 @@ function idx() {
   /* compensated patients: a colleague's record of the same patient joins the therapist's own record (same name and clinic) */
   const raw = store.all("pat"), link = new Map(), linked = new Map(), own = new Map(ses), hand = new Map();
   raw.filter(p => p.coverOnly).forEach(p => {
-    const forN = coverForOf(p), cands = raw.filter(o => !o.coverOnly && o.id !== p.id && slug(o.name) === slug(p.name) && (!p.clinic || !o.clinic || o.clinic === p.clinic));
+    if (p.linkTo === "none") return; /* the admin chose to keep it as its own patient */
+    const man = p.linkTo && raw.find(o => o.id === p.linkTo && !o.coverOnly);
+    const forN = coverForOf(p), cands = man ? [] : raw.filter(o => !o.coverOnly && o.id !== p.id && slug(o.name) === slug(p.name) && (!p.clinic || !o.clinic || o.clinic === p.clinic));
     const pref = cands.filter(o => therapistsOf(o).some(t => sameName(t, forN)));
-    const hit = pref.length === 1 ? pref[0] : !pref.length && cands.length === 1 ? cands[0] : null;
+    const hit = man || (pref.length === 1 ? pref[0] : !pref.length && cands.length === 1 ? cands[0] : null);
     if (hit) { link.set(p.id, hit.id); if (!linked.has(hit.id)) linked.set(hit.id, []); linked.get(hit.id).push(p.id); }
   });
   linked.forEach((cps, id) => { const m = [...(own.get(id) || [])]; cps.forEach(c => m.push(...(own.get(c) || []))); m.sort((x, y) => x.date.localeCompare(y.date)); ses.set(id, m); });
@@ -178,6 +180,19 @@ const therapistsOf = p => [...new Set([...(p.therapists || []), p.therapist].fil
 const isDischarged = p => p.adminStatus === "discharged";
 const statusChip = p => isDischarged(p) ? `<span class="chip">Discharged${p.dischargeDate ? " " + esc(niceS(p.dischargeDate)) : ""}</span>` : p.active === false ? `<span class="chip a">Paused by therapist</span>` : `<span class="chip g">Active</span>`;
 const trendChip = o => o === "Improving" ? `<span class="chip g">Improving</span>` : o === "Needs attention" ? `<span class="chip r">Needs attention</span>` : o === "Stable" ? `<span class="chip a">Stable</span>` : o === "Recorded" ? `<span class="chip b">Recorded</span>` : `<span class="chip">No data</span>`;
+/* patient codes: phones send a code in the name box; the real name is typed only here, on this laptop */
+const isCode = s => /\d/.test(String(s || ""));
+const realOf = p => String(p?.realName || "").trim();
+const dn = p => realOf(p) || p?.name || "Unnamed";
+const codeOf = p => { const n = String(p?.name || "").trim(), r = realOf(p); return r ? (slug(n) === slug(r) ? "" : n) : isCode(n) ? n : ""; };
+const pSub = p => realOf(p) && codeOf(p) ? "Code " + codeOf(p) : "";
+const firstName = p => realOf(p) ? realOf(p).split(/\s+/)[0] : isCode(p?.name) ? "The patient" : String(p?.name || "The patient").split(" ")[0];
+const pHay = p => [dn(p), p.name, p.caseId, p.diagnosis, p.refDoc, fieldName(p.field), ...therapistsOf(p)].join(" ").toLowerCase();
+/* fields that only the admin sets on this laptop: a new weekly PDF never overwrites them */
+const ADMIN_ONLY = ["adminStatus", "dischargeDate", "adminNotes", "realName", "refDoc", "selfRef", "docRev", "paperConsent", "dsAt", "linkTo"];
+const daysBetween = (a, b) => Math.round((parse(b) - parse(a)) / 864e5);
+const hasScores = s => Object.values(s?.scores || {}).some(has);
+const dayScore = (id, s) => avg(measOf(id).filter(m => m.sc !== "mas").map(m => norm(m.sc, s.scores?.[m.k])));
 
 /* outcome numbers for one patient over a period */
 function stats(id, from, to) {
@@ -213,7 +228,7 @@ function stats(id, from, to) {
   const notes = Object.values(wks).filter(w => w._mon >= monday(from) && w._mon <= to).sort((a, b) => a._mon.localeCompare(b._mon));
   let overall = "No data";
   if (present.length) {
-    const sc = (change ?? 0) - (painChange ?? 0) * 4 + (statusN.Improvement - statusN.Regression) * 3;
+    const sc = (change ?? 0) - (painChange ?? 0) * 4 + (statusN.Improvement - statusN.Regression) / present.length * (change === null && painChange === null ? 12 : 4);
     overall = change === null && painChange === null && !statusN.Improvement && !statusN.Regression ? "Recorded" : sc > 4 ? "Improving" : sc < -4 ? "Needs attention" : "Stable";
   }
   const marked = present.length + absent.length + cancelled.length;
@@ -248,7 +263,7 @@ async function merge(d, hash, file, u8) {
     const old = store.get("pat/" + p.id);
     const newer = !old || !old._at || at >= old._at;
     const np = newer ? { ...(old || {}), ...p } : { ...old };
-    if (old) { np.adminStatus = old.adminStatus; np.dischargeDate = old.dischargeDate; np.adminNotes = old.adminNotes; } else nNew++;
+    if (old) ADMIN_ONLY.forEach(k => { if (old[k] !== undefined) np[k] = old[k]; else delete np[k]; }); else { nNew++; ADMIN_ONLY.forEach(k => delete np[k]); }
     np._at = newer ? at : old._at; np.therapists = [...new Set([...(old?.therapists || []), tname])];
     np.lastWeek = !old?.lastWeek || week > old.lastWeek ? week : old.lastWeek; np.firstSeen = old?.firstSeen || at;
     names.push(p.name || "Unnamed");
@@ -311,13 +326,15 @@ function lineChart(series, labels, { h = 170, max = 100, min = 0, unit = "%", ti
 }
 
 /* ---------- router and views ---------- */
-const UI = { imp: null, pq: "", pclinic: "", pther: "", pfield: "", pstat: "active", week: "", logTab: "att", logMonth: "", logTher: "", logClinic: "", thMonth: "", rType: "monthly", rMonth: "", rFrom: "", rTo: "", rClinic: "", rTher: "", rPick: null };
+const UI = { cClinic: "", lvWeek: "", imp: null, pq: "", pclinic: "", pther: "", pfield: "", pstat: "active", week: "", logTab: "att", logMonth: "", logTher: "", logClinic: "", thMonth: "", rType: "monthly", rMonth: "", rFrom: "", rTo: "", rClinic: "", rTher: "", rPick: null };
 let VIEW = { refresh: null };
 let EDIT = null;
-const routes = { home: vHome, import: vImport, patients: vPatients, patient: vPatient, therapists: vTherapists, therapist: vTherapist, reports: vReports, editor: vEditor, logs: vLogs, settings: vSettings };
+const routes = { home: vHome, import: vImport, clinical: vClinical, leave: vLeave, patients: vPatients, patient: vPatient, therapists: vTherapists, therapist: vTherapist, reports: vReports, editor: vEditor, logs: vLogs, settings: vSettings };
+let LASTR = "";
 function render(focus) {
   if (LOCK.on) return;
   const [r, ...rest] = (location.hash.slice(1) || "home").split("/");
+  if (r !== LASTR) { if (r === "leave") UI.lvWeek = ""; LASTR = r; }
   const fn = routes[r] || vHome;
   VIEW = { refresh: null };
   $$("#nav a").forEach(a => a.setAttribute("aria-current", a.dataset.r === r || (r === "patient" && a.dataset.r === "patients") || (r === "therapist" && a.dataset.r === "therapists") || (r === "editor" && a.dataset.r === "reports") ? "page" : "false"));
@@ -358,7 +375,7 @@ function coverIn(from, to) {
     const k = slug(s.therapist) + "|" + nameToks(s.cover).join("-"), o = cov[k] ||= { by: s.therapist || "—", for: s.cover, pids: new Set(), n: 0, min: 0, dates: new Set() };
     o.pids.add(pid); o.dates.add(s.date); if (s.attendance === "Present") { o.n++; o.min += Number(s.duration) || 0; }
   }));
-  I.att.forEach(a => { if (!a.leave || a.date < from || a.date > to) return; const o = leave[a.slug] ||= { name: a.name, slug: a.slug, days: [], by: new Set() }; o.days.push(a); if (a.coverBy) o.by.add(a.coverBy); });
+  leaveDays(from, to).forEach(l => { const o = leave[l.slug] ||= { name: l.name, slug: l.slug, days: [], by: new Set() }; o.days.push({ date: l.date, leave: l.kind }); if (l.by) o.by.add(l.by); });
   return { cov: Object.values(cov).sort((a, b) => [...a.dates].sort()[0].localeCompare([...b.dates].sort()[0])), leave: Object.values(leave).sort((a, b) => a.name.localeCompare(b.name)) };
 }
 /* "Wed 30 Dec – Fri 1 Jan" style runs of working days */
@@ -385,6 +402,231 @@ function weekBoard(w,clinic="") {
   return Object.values(rows).sort((a, b) => b.wait.length - a.wait.length || a.name.localeCompare(b.name));
 }
 
+/* ---------- clinical review: simple rules on the weekly records (no AI, nothing leaves this laptop) ---------- */
+const inCare = p => !isDischarged(p) && p.active !== false && !p.oneTime && !p.coverOnly && sessOf(p.id).some(s => s.date >= addDays(today(), -45));
+const FLAGS = {
+  down: { t: "Scores dropped", c: "r", i: "▼" },
+  pain: { t: "Pain went up", c: "r", i: "▲" },
+  regress: { t: "Regression marked", c: "r", i: "!" },
+  gap: { t: "Not seen recently", c: "a", i: "◷" },
+  attend: { t: "Low attendance", c: "a", i: "◔" },
+  flat: { t: "No change for 3 weeks", c: "a", i: "→" },
+  noscore: { t: "No scores this month", c: "b", i: "?" },
+  ready: { t: "Ready for a discharge review", c: "g", i: "✓" }
+};
+const SEV = { r: 3, a: 2, b: 1, g: 0 };
+const sevOf = f => Math.max(-1, ...f.map(x => SEV[FLAGS[x.k].c]));
+function flagsOf(p, withReviewed = false) {
+  const id = p.id, ss = sessOf(id), now = today(), pr = ss.filter(s => s.attendance === "Present"), out = [];
+  if (!pr.length || isDischarged(p)) return out;
+  const win = (a, b) => pr.filter(s => s.date >= addDays(now, -b) && s.date <= addDays(now, -a));
+  const sc = l => avg(l.map(s => dayScore(id, s)).filter(v => v !== null));
+  const rec = win(0, 13), bef = win(14, 34), r = sc(rec), b = sc(bef);
+  if (r !== null && b !== null && r - b <= -8) out.push({ k: "down", d: `Average score ${Math.round(b)}% → ${Math.round(r)}% over the last 2 weeks` });
+  const pv = l => avg(l.filter(s => has(s.pain)).map(s => Number(s.pain)));
+  const rp = pv(rec), bp = pv(bef);
+  if (rp !== null && bp !== null && rp - bp >= 2) out.push({ k: "pain", d: `Pain ${round(bp, 1)} → ${round(rp, 1)} out of 10` });
+  const rg = ss.filter(s => s.status === "Regression" && s.date >= addDays(now, -13)).pop();
+  if (rg) out.push({ k: "regress", d: `Marked on ${dayName(rg.date)} ${niceS(rg.date)}${rg.therapist ? " by " + rg.therapist : ""}` });
+  const last = pr[pr.length - 1].date, gap = daysBetween(last, now);
+  if (gap > 10 && gap <= 45) out.push({ k: "gap", d: `Last session ${dayName(last)} ${niceS(last)}, ${gap} days ago` });
+  const m28 = ss.filter(s => s.date >= addDays(now, -27)), n28 = m28.filter(s => s.attendance === "Present").length;
+  if (m28.length >= 4 && n28 / m28.length < 0.6) out.push({ k: "attend", d: `${Math.round(n28 * 100 / m28.length)}% attended in 4 weeks (${m28.length - n28} missed)` });
+  const cur = monday(now), wk = [1, 2, 3].map(i => { const w = addDays(cur, -7 * i); return sc(pr.filter(s => s.date >= w && s.date <= addDays(w, 6))); });
+  if (wk.every(v => v !== null) && daysBetween(pr[0].date, now) >= 28 && Math.max(...wk) - Math.min(...wk) < 3 && wk[0] < 85) out.push({ k: "flat", d: `About ${Math.round(wk[0])}% for 3 weeks` });
+  const p28 = pr.filter(s => s.date >= addDays(now, -27));
+  if (p28.length >= 3 && !p28.some(hasScores) && measOf(id).length) out.push({ k: "noscore", d: `${plural(p28.length, "session")} in 4 weeks without outcome scores` });
+  const lastSc = [...pr].reverse().find(hasScores), lv = lastSc ? dayScore(id, lastSc) : null;
+  if (lv !== null && lv >= 85 && lastSc.date >= addDays(now, -21)) out.push({ k: "ready", d: `Latest score ${Math.round(lv)}%: consider a discharge review` });
+  return withReviewed ? out : out.filter(f => !((store.get("rev/" + id + "_" + f.k)?.until || "") >= now));
+}
+function flagList(clinic = "") {
+  return pats().filter(p => inCare(p) && (!clinic || p.clinic === clinic)).map(p => ({ p, f: flagsOf(p) })).filter(x => x.f.length)
+    .sort((a, b) => sevOf(b.f) - sevOf(a.f) || b.f.length - a.f.length || dn(a.p).localeCompare(dn(b.p)));
+}
+const flagChips = f => `<ul class="fl">${f.map(x => `<li class="fchip ${FLAGS[x.k].c}"><span class="fi" aria-hidden="true">${FLAGS[x.k].i}</span><b>${esc(FLAGS[x.k].t)}</b><span>${esc(x.d)}</span></li>`).join("")}</ul>`;
+
+/* ---------- records check: what Indian physiotherapy standards ask a centre to keep ----------
+   CEA standard for physiotherapy centres: register every patient; at each visit the working diagnosis
+   from the referring doctor, history and examination, a plan of care with exercises and modalities,
+   the physiotherapist's signature and date; the treating doctor's review after three weeks for continued care.
+   NABH: initial assessment, regular reassessment, a discharge summary for every patient. */
+const DOC_ITEMS = [
+  ["consent", "Consent", "phone", "Patient or guardian consent ticked on the phone, or a paper form on file"],
+  ["dx", "Diagnosis", "phone", "Working diagnosis written"],
+  ["ref", "Referring doctor", "here", "Doctor's referral noted, or marked self-referred"],
+  ["assess", "First assessment", "phone", "Baseline scores or a standard assessment"],
+  ["goals", "Goals", "phone", "At least one treatment goal"],
+  ["plan", "Care plan", "phone", "Therapy and exercises recorded in sessions"],
+  ["scores", "Scores this month", "phone", "Outcome scores in the last 4 weeks"],
+  ["weekly", "Weekly reports", "phone", "A weekly report for every week with sessions"],
+  ["review", "Doctor's review", "here", "Treating doctor's review in the last 3 weeks"],
+  ["dsum", "Discharge summary", "here", "Discharge summary printed or saved"]
+];
+function docCheck(p) {
+  const id = p.id, I = idx(), all = sessOf(id), pr = all.filter(s => s.attendance === "Present"), now = today(), d28 = addDays(now, -27);
+  const first = all[0]?.date || p.startDate || "", recent = pr.filter(s => s.date >= d28), live = !isDischarged(p) && recent.length > 0;
+  const own = (I.own.get(id) || []).filter(s => s.attendance === "Present" && s.date >= d28), cur = monday(now);
+  const wks = [...new Set(own.map(s => monday(s.date)))].filter(w => w < cur);
+  const revs = (p.docRev || []).filter(Boolean).sort(), lastRev = revs[revs.length - 1] || "";
+  const ok = {
+    consent: !!(p.consent || p.paperConsent),
+    dx: !!String(p.diagnosis || "").trim(),
+    ref: !!(String(p.refDoc || "").trim() || p.selfRef),
+    assess: pr.some(hasScores) || (store.get("asm/" + id) || []).length > 0,
+    goals: [p.goal1, p.goal2, p.goal3].some(g => String(g || "").trim()),
+    plan: pr.some(s => Object.values(s.acts || {}).some(Boolean) || (s.exercises || []).some(x => x.name)),
+    scores: live ? recent.some(hasScores) : null,
+    weekly: live && wks.length ? wks.every(w => I.rcv.get(id)?.[w]) : null,
+    review: !live || p.selfRef || !first || daysBetween(first, now) < 21 ? null : !!lastRev && daysBetween(lastRev, now) <= 21,
+    dsum: isDischarged(p) ? !!p.dsAt : null
+  };
+  const items = DOC_ITEMS.map(([k, t, who, d]) => ({ k, t, who, d, ok: ok[k] })), app = items.filter(x => x.ok !== null);
+  return { items, pct: app.length ? Math.round(app.filter(x => x.ok).length * 100 / app.length) : null, miss: app.filter(x => !x.ok), lastRev, revs };
+}
+const docScope = (c = "") => pats().filter(p => !p.coverOnly && (inCare(p) || (isDischarged(p) && (p.dischargeDate || "") >= addDays(today(), -60))) && (!c || p.clinic === c));
+const pctChip = v => v === null || v === undefined ? `<span class="chip">—</span>` : `<span class="chip ${v >= 90 ? "g" : v >= 70 ? "a" : "r"}">${v}% complete</span>`;
+
+/* ---------- leave: from the phones (attendance) and the leave you note here ---------- */
+function leaveDays(from, to) {
+  const out = new Map();
+  idx().att.forEach(a => { if (!a.leave || a.date < from || a.date > to) return; out.set(a.date + "|" + a.slug, { date: a.date, slug: a.slug, name: a.name, kind: a.leave, by: a.coverBy || "", note: a.note || "", src: "phone", clinic: a.clinic || "" }); });
+  store.all("lvn").forEach(n => {
+    if (n.date < from || n.date > to) return;
+    const k = n.date + "|" + n.slug, o = out.get(k);
+    if (o) { o.src = "both"; o.by ||= n.by || ""; o.note ||= n.note || ""; } else out.set(k, { date: n.date, slug: n.slug, name: n.name, kind: n.kind, by: n.by || "", note: n.note || "", src: "note" });
+  });
+  return [...out.values()].sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name));
+}
+const clinicsOfT = sl => therList().find(t => t.slug === sl)?.clinics || store.get("thr/" + sl)?.clinics || [];
+const looseCovers = () => { const I = idx(); return store.all("pat").filter(c => c.coverOnly && !I.link.has(c.id) && c.linkTo !== "none"); };
+/* checks so that no session is lost when someone is on leave */
+function coverChecks(from, to) {
+  const now = today(), I = idx(), out = [], L = leaveDays(addDays(from, -7), addDays(to, 7)), loose = looseCovers();
+  leaveDays(from, to).filter(l => l.kind === "full" && l.date <= now).forEach(l => {
+    const regs = pats().filter(p => !p.coverOnly && !isDischarged(p) && p.active !== false && therapistsOf(p).some(t => sameName(t, l.name))
+      && sessOf(p.id).filter(s => s.attendance === "Present" && s.date < l.date && s.date >= addDays(l.date, -21)).length >= 2);
+    if (!regs.length) return;
+    const missing = regs.filter(p => !sessOf(p.id).some(s => s.date === l.date) && !loose.some(c => slug(c.name) === slug(p.name) && (I.own.get(c.id) || []).some(s => s.date === l.date)));
+    out.push({ key: `lv|${l.date}|${l.slug}`, kind: "leave", date: l.date, l, regs, missing, wait: addDays(monday(l.date), 6) >= now, ok: !missing.length });
+  });
+  const g = {};
+  I.own.forEach((list, pid) => list.forEach(s => {
+    if (!s.cover || s.date < from || s.date > to || L.some(l => l.date === s.date && sameName(l.name, s.cover))) return;
+    const k = `cv|${s.date}|${slug(s.therapist)}|${nameToks(s.cover).join("-")}`;
+    (g[k] ||= { key: k, kind: "noleave", date: s.date, by: s.therapist || "", for: s.cover, pids: new Set() }).pids.add(pid);
+  }));
+  out.push(...Object.values(g));
+  store.all("lvn").filter(n => n.date >= from && n.date <= to && n.kind === "full").forEach(n => {
+    const a = I.att.find(x => x.date === n.date && x.slug === n.slug && x.inAt && !x.leave);
+    if (a) out.push({ key: `mm|${n.date}|${n.slug}`, kind: "mismatch", date: n.date, n, a });
+  });
+  return out.map(x => ({ ...x, done: !!x.ok || !!store.get("chk/" + x.key) })).sort((a, b) => a.date.localeCompare(b.date) || a.kind.localeCompare(b.kind));
+}
+const openChecks = () => { const w = monday(today()); return coverChecks(addDays(w, -21), addDays(w, 6)).filter(x => !x.done).length + looseCovers().length; };
+
+/* ---------- charts: one axis, thin marks, solid hairline grid, hover and keyboard tooltips, a table view for each ---------- */
+const nf = n => Number(n || 0).toLocaleString("en-IN");
+const clamp = v => Math.max(0, Math.min(100, Number(v) || 0));
+const niceMax = v => { if (v <= 5) return 5; const p = 10 ** Math.floor(Math.log10(v)), m = v / p; return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 2.5 ? 2.5 : m <= 5 ? 5 : 10) * p; };
+const topRound = (x, y, w, h, r) => { r = Math.min(r, w / 2, h); return `M${x.toFixed(1)},${(y + h).toFixed(1)}V${(y + r).toFixed(1)}Q${x.toFixed(1)},${y.toFixed(1)} ${(x + r).toFixed(1)},${y.toFixed(1)}H${(x + w - r).toFixed(1)}Q${(x + w).toFixed(1)},${y.toFixed(1)} ${(x + w).toFixed(1)},${(y + r).toFixed(1)}V${(y + h).toFixed(1)}Z`; };
+/* columns: rows [{ l: axis label, t: tooltip label, v }] */
+function colViz(rows, { title, unit = "", h = 196 }) {
+  const W = 560, L = 36, R = 12, T = 20, B = 26, iw = W - L - R, ih = h - T - B, n = rows.length, max = niceMax(Math.max(1, ...rows.map(r => r.v || 0)));
+  const step = iw / n, bw = Math.min(24, step * .58), y = v => T + ih - v / max * ih, every = Math.ceil(n / 6);
+  let g = "";
+  [0, max / 2, max].forEach(v => { g += `<line class="gl" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="tk" x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${nf(round(v, 1))}</text>`; });
+  rows.forEach((r, i) => {
+    const x = L + step * i + (step - bw) / 2, v = r.v || 0, top = y(v);
+    g += `<g class="mk" tabindex="0" data-tv="${esc(nf(v) + unit)}" data-tl="${esc(r.t || r.l)}"><rect class="hit" x="${(L + step * i).toFixed(1)}" y="${T}" width="${step.toFixed(1)}" height="${ih}"/>${v > 0 ? `<path class="bar" d="${topRound(x, top, bw, T + ih - top, 4)}"/>` : ""}</g>`;
+    if (i === n - 1 || (i % every === 0 && n - 1 - i > every / 2)) g += `<text class="tk" x="${(x + bw / 2).toFixed(1)}" y="${h - 8}" text-anchor="middle">${esc(r.l)}</text>`;
+  });
+  if (n) { const lv = rows[n - 1].v || 0; g += `<text class="vl" x="${(L + step * (n - .5)).toFixed(1)}" y="${(y(lv) - 7).toFixed(1)}" text-anchor="middle">${nf(lv)}${esc(unit)}</text>`; }
+  g += `<line class="ax" x1="${L}" x2="${W - R}" y1="${T + ih}" y2="${T + ih}"/>`;
+  return `<svg class="viz" viewBox="0 0 ${W} ${h}" role="img" aria-label="${esc(title)}">${g}</svg>`;
+}
+/* one line with a crosshair: rows [{ l, t, v|null }] */
+function lineViz(rows, { title, max = 100, unit = "%", h = 196 }) {
+  const W = 560, L = 36, R = 40, T = 20, B = 26, iw = W - L - R, ih = h - T - B, n = rows.length, every = Math.ceil(n / 6);
+  const x = i => L + (n <= 1 ? iw / 2 : i * iw / (n - 1)), y = v => T + ih - Math.max(0, Math.min(max, v)) / max * ih;
+  let g = "", d = "", pen = false;
+  [0, max / 2, max].forEach(v => { g += `<line class="gl" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="tk" x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${round(v)}${esc(unit)}</text>`; });
+  rows.forEach((r, i) => { if (r.v === null || r.v === undefined) { pen = false; return; } d += `${pen ? "L" : "M"}${x(i).toFixed(1)},${y(r.v).toFixed(1)}`; pen = true; });
+  g += `<line class="ax" x1="${L}" x2="${W - R}" y1="${T + ih}" y2="${T + ih}"/>`;
+  rows.forEach((r, i) => { if (i === n - 1 || (i % every === 0 && n - 1 - i > every / 2)) g += `<text class="tk" x="${x(i).toFixed(1)}" y="${h - 8}" text-anchor="middle">${esc(r.l)}</text>`; });
+  const bw = n > 1 ? iw / (n - 1) : iw;
+  rows.forEach((r, i) => { g += `<g class="band" tabindex="0" data-tv="${esc(r.v === null || r.v === undefined ? "No sessions" : round(r.v) + unit)}" data-tl="${esc(r.t || r.l)}"><rect class="hit" x="${(x(i) - bw / 2).toFixed(1)}" y="${T}" width="${bw.toFixed(1)}" height="${ih}"/><line class="xh" x1="${x(i).toFixed(1)}" x2="${x(i).toFixed(1)}" y1="${T}" y2="${T + ih}"/></g>`; });
+  g += `<path class="ln" d="${d}"/>`;
+  rows.forEach((r, i) => { if (r.v !== null && r.v !== undefined) g += `<circle class="dt" cx="${x(i).toFixed(1)}" cy="${y(r.v).toFixed(1)}" r="4"/>`; });
+  const li = rows.map((r, i) => r.v === null || r.v === undefined ? -1 : i).filter(i => i >= 0).pop();
+  if (li !== undefined) g += `<text class="vl" x="${(x(li) + 8).toFixed(1)}" y="${(y(rows[li].v) + 4).toFixed(1)}">${round(rows[li].v)}${esc(unit)}</text>`;
+  return `<svg class="viz" viewBox="0 0 ${W} ${h}" role="img" aria-label="${esc(title)}">${g}</svg>`;
+}
+/* one whole split into parts (tall segmented bar), status colours with icon and label */
+function segViz(parts, title) {
+  const tot = parts.reduce((t, p) => t + p.v, 0);
+  if (!tot) return `<p class="muted">No patients with sessions in these 4 weeks.</p>`;
+  return `<div class="seg" role="img" aria-label="${esc(title + ": " + parts.map(p => `${p.l} ${p.v}`).join(", "))}">${parts.filter(p => p.v).map(p => `<span class="sb ${p.k}" style="flex:${p.v}" tabindex="0" data-tv="${esc(`${p.v} (${Math.round(p.v * 100 / tot)}%)`)}" data-tl="${esc(p.l)}"><em>${p.v}</em></span>`).join("")}</div>
+  <ul class="lg">${parts.map(p => `<li><i class="sw ${p.k}" aria-hidden="true">${p.i}</i>${esc(p.l)}</li>`).join("")}</ul>`;
+}
+/* ranked horizontal bars, one hue */
+function hbarViz(rows, title, unit = "") {
+  if (!rows.length) return `<p class="muted">No sessions in these 4 weeks.</p>`;
+  const max = Math.max(1, ...rows.map(r => r.v));
+  return `<div class="hb" role="img" aria-label="${esc(title)}">${rows.map(r => `<div class="hr" tabindex="0" data-tv="${esc(nf(r.v) + unit)}" data-tl="${esc(r.l)}"><span class="hl">${esc(r.l)}</span><span class="ht"><i style="width:${(r.v / max * 100).toFixed(1)}%"></i><b>${nf(r.v)}</b></span></div>`).join("")}</div>`;
+}
+const tview = (id, head, rows) => `<button type="button" class="btn sm ghost tvb" data-act="tbl" aria-expanded="false" aria-controls="${id}">Show as table</button><div class="tv" id="${id}" hidden><table class="t"><thead><tr>${head.map(h => `<th scope="col">${esc(h)}</th>`).join("")}</tr></thead><tbody>${rows.map(r => `<tr>${r.map((c, i) => `<td${i ? ' class="n"' : ""}>${esc(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+
+/* the front page: how clinical care is going */
+function pulse(clinic, endW) {
+  const weeks = Array.from({ length: 12 }, (_, i) => addDays(endW, -7 * (11 - i))), wk = Object.fromEntries(weeks.map(w => [w, { w, pres: 0, mark: 0 }]));
+  const okP = id => { const p = P(id); return !!p && (!clinic || p.clinic === clinic); };
+  const end = addDays(endW, 6), from = addDays(end, -27), byField = {};
+  idx().own.forEach((list, pid) => { if (!okP(pid)) return; const p = P(pid); list.forEach(s => {
+    const o = wk[monday(s.date)]; if (o) { o.mark++; if (s.attendance === "Present") o.pres++; }
+    if (s.attendance === "Present" && s.date >= from && s.date <= end) { const k = fieldName(s.field || p.field) || "Other"; byField[k] = (byField[k] || 0) + 1; }
+  }); });
+  const tr = { Improving: 0, Stable: 0, "Needs attention": 0, none: 0 };
+  pats().filter(p => !isDischarged(p) && !p.coverOnly && (!clinic || p.clinic === clinic) && sessOf(p.id).some(s => s.date >= from && s.date <= end)).forEach(p => { const o = stats(p.id, from, end).overall; if (o in tr) tr[o]++; else tr.none++; });
+  return { weeks: weeks.map(w => wk[w]), tr, from, end, byField: Object.entries(byField).sort((a, b) => b[1] - a[1]) };
+}
+function pulseHTML(w) {
+  const d = pulse(desk.clinic, w);
+  if (!d.weeks.some(x => x.mark)) return "";
+  const lab = x => niceS(x.w), tl = x => "Week of " + weekLabel(x.w);
+  const ses = d.weeks.map(x => ({ l: lab(x), t: tl(x), v: x.pres })), att = d.weeks.map(x => ({ l: lab(x), t: tl(x), v: x.mark ? x.pres * 100 / x.mark : null }));
+  const parts = [{ k: "good", l: "Improving", v: d.tr.Improving, i: "✓" }, { k: "warn", l: "Stable", v: d.tr.Stable, i: "–" }, { k: "crit", l: "Needs attention", v: d.tr["Needs attention"], i: "!" }, { k: "none", l: "No scores yet", v: d.tr.none, i: "○" }];
+  const four = `${niceS(d.from)} – ${nice(d.end)}`;
+  return `<section class="pulse" aria-labelledby="pulseH"><div class="row between"><div><h2 id="pulseH">How clinical care is going</h2><p class="muted small">${esc(desk.clinic ? short(desk.clinic) : "All clinics")} · 12 weeks to ${esc(weekLabel(w))}</p></div><a href="#clinical">Clinical review →</a></div>
+  <div class="pgrid">
+    <figure class="card vc"><figcaption><b>Sessions each week</b><span>Sessions where the patient came</span></figcaption>${colViz(ses, { title: "Sessions each week" })}${tview("tvSes", ["Week", "Sessions"], d.weeks.map(x => [weekLabel(x.w), nf(x.pres)]))}</figure>
+    <figure class="card vc"><figcaption><b>Attendance each week</b><span>Came, out of all sessions marked</span></figcaption>${lineViz(att, { title: "Attendance each week" })}${tview("tvAtt", ["Week", "Attendance", "Came", "Marked"], d.weeks.map(x => [weekLabel(x.w), x.mark ? Math.round(x.pres * 100 / x.mark) + "%" : "—", nf(x.pres), nf(x.mark)]))}</figure>
+    <figure class="card vc"><figcaption><b>Patients by progress</b><span>Scores and the therapist's progress marks, ${esc(four)}</span></figcaption>${segViz(parts, "Patients by progress")}${tview("tvPro", ["Progress", "Patients"], parts.map(p => [p.l, nf(p.v)]))}</figure>
+    <figure class="card vc"><figcaption><b>Sessions by therapy</b><span>${esc(four)}</span></figcaption>${hbarViz(d.byField.map(([l, v]) => ({ l, v })), "Sessions by therapy")}${tview("tvFld", ["Therapy", "Sessions"], d.byField.map(([l, v]) => [l, nf(v)]))}</figure>
+  </div></section>`;
+}
+/* today's jobs: one list in plain words, for an admin who is not a computer person */
+function jobsHTML(w, wait) {
+  const c = desk.clinic, fl = flagList(c).length, ch = openChecks();
+  const rev = docScope(c).filter(p => docCheck(p).items.find(i => i.k === "review").ok === false).length;
+  const dis = pats().filter(p => isDischarged(p) && !p.dsAt && (!c || p.clinic === c)).length;
+  const lb = lastBackup(), stale = !lb || Date.now() - new Date(lb) > 7 * 864e5;
+  const dd = parse(today()).getDate(), mm = dd <= 5 ? ym(addDays(today(), -10)) : ym(today());
+  const J = [
+    [wait ? `${plural(wait, "weekly report")} still to come` : "Weekly reports are in", `Week of ${weekLabel(w)}`, wait, `<button class="btn sm" data-act="homeFiles">Import PDFs</button>`],
+    [fl ? `${plural(fl, "patient")} to look at` : "No patient needs a look", "Scores, pain, attendance and gaps", fl, `<a class="btn sm" href="#clinical">Open</a>`],
+    [ch ? `${plural(ch, "leave check")} to finish` : "Leave and cover checked", "No session missed during leave", ch, `<a class="btn sm" href="#leave">Open</a>`],
+    [rev ? `${plural(rev, "doctor's review", "doctor's reviews")} due` : "Doctor's reviews up to date", "Every 3 weeks of continued care", rev, `<a class="btn sm" href="#clinical/records">Open</a>`],
+    ...(dis ? [[`${plural(dis, "discharge summary", "discharge summaries")} to give`, "Patients you marked discharged", dis, `<button class="btn sm" data-act="rtype" data-t="discharge">Make</button>`]] : []),
+    ...(dd >= 26 || dd <= 5 ? [[`Monthly reports for ${monthName(mm)}`, "One report per patient", 1, `<button class="btn sm" data-act="quickMonthly" data-m="${mm}">Make</button>`]] : []),
+    [stale ? "Back up this laptop" : "Backed up this week", lb ? "Last backup " + nice(lb.slice(0, 10)) : "No backup yet", stale ? 1 : 0, `<button class="btn sm" data-act="backup" data-pdf="1">Back up now</button>`]
+  ];
+  const todo = J.filter(j => j[2]).length, away = leaveDays(today(), today()).filter(l => !c || clinicsOfT(l.slug).includes(c));
+  return `<section class="jobs card" aria-labelledby="jobsH"><div class="row between"><h2 id="jobsH">Today's jobs</h2><span class="chip ${todo ? "a" : "g"}">${todo ? plural(todo, "job") + " to do" : "All done"}</span></div>
+  ${away.length ? `<p class="away"><span aria-hidden="true">🌴</span><span>On leave today: ${away.map(l => `<b>${esc(l.name)}</b>${l.kind === "half" ? " (half day)" : ""}${l.by ? ` · compensated by ${esc(l.by)}` : " · <b>no one named to compensate</b>"}`).join("; ")}</span><a href="#leave">Leave &amp; cover →</a></p>` : ""}
+  <ol>${J.map(([t, s, n, b]) => `<li class="${n ? "todo" : "done"}"><span class="jn" aria-hidden="true">${n ? (n > 99 ? "99+" : n) : "✓"}</span><div><b>${esc(t)}</b><small>${esc(s)}</small></div>${n ? b : ""}</li>`).join("")}</ol></section>`;
+}
+
 const desk = {clinic:"", filter:"all", query:""};
 const marks = {
  upload:"M4 14v6h16v-6M12 16V3m-5 5 5-5 5 5",
@@ -400,8 +642,8 @@ const ico = key => `<svg class="mark" aria-hidden="true" viewBox="0 0 24 24"><pa
 function queueHTML(board,w){
  const q=desk.query.trim().toLowerCase();
  const matches=board.filter(r=>(desk.filter==="all"||(desk.filter==="pending"?r.wait.length:!r.wait.length)) &&
-  [r.name,...r.wait.map(p=>p.name),...r.got.map(p=>p.name)].some(x=>String(x||"").toLowerCase().includes(q)));
- const patient=p=>`<a href="#patient/${encodeURIComponent(p.id)}">${esc(p.name||"Unnamed")}</a>`;
+  [r.name.toLowerCase(),...r.wait.map(pHay),...r.got.map(pHay)].some(x=>String(x||"").toLowerCase().includes(q)));
+ const patient=p=>`<a href="#patient/${encodeURIComponent(p.id)}">${esc(dn(p))}</a>`;
  return matches.map(r=>{
   const count=r.got.length+r.wait.length, pending=r.wait.length;
   return `<details class="assignment" ${q?"open":""}><summary>
@@ -445,17 +687,20 @@ function vHome(){
    }
   };
   $("#homeFiles").onchange=e=>{if(e.target.files.length)doImport([...e.target.files])};
+  $$(".seg .sb").forEach(b=>{const em=b.querySelector("em");if(em&&em.scrollWidth+14>b.clientWidth)b.classList.add("nolab")});
  };
  return `<div class="deskTop"><div><span class="eyebrow">OPERATIONS　 /　 ${esc(admin().name)}</span><h1>Weekly overview</h1></div>
  <div class="row"><select id="scope" aria-label="Clinic">${opt("","All clinics",desk.clinic)}${clinics.map(c=>opt(c,c,desk.clinic)).join("")}</select>
- <button class="btn primary" data-act="homeFiles">${ico("upload")}Import PDFs</button><input id="homeFiles" type="file" class="sr" tabindex="-1" accept=".pdf,application/pdf" multiple></div></div>
+ <button class="btn primary" data-act="homeFiles">${ico("upload")}Import PDFs</button><input id="homeFiles" type="file" class="sr" tabindex="-1" aria-label="Weekly PDF files" accept=".pdf,application/pdf" multiple></div></div>
  <div class="period"><select id="wkSel" aria-label="Reporting week" data-ui="week">${weeks.map(d=>opt(d,weekLabel(d),w)).join("")}</select>
  <button id="currentWeek" class="btn sm" ${current===w?"disabled":""}>This week</button>
  <a href="#settings" class="backup ${stale?"stale":""}">${ico("shield")}${lb?"Last backup · "+esc(nice(lb.slice(0,10))):"No backup yet"} →</a></div>
- ${!all.length?`<div class="welcome"><div><span class="eyebrow">GET STARTED</span><h2>Bring in your first weekly reports</h2><p>Save the therapists’ REPORTS PDFs from WhatsApp. Drop them anywhere here or select multiple files.</p></div><a class="btn" href="#import">Import guide →</a></div>`:""}
+ ${folderBanner()}
+ ${!all.length?`<div class="welcome"><div><span class="eyebrow">GET STARTED</span><h2>Bring in your first weekly reports</h2><p>Save the therapists’ REPORTS PDFs from WhatsApp. Drop them anywhere here or select multiple files.</p></div><a class="btn" href="#import">Import guide →</a></div>`:jobsHTML(w,wait)}
  <div class="indicators">
  <div class="metric heroMetric"><div class="meter" style="--pct:${pct}%"><span>${total?pct+"%":"–"}</span></div><div><small>Weekly coverage</small><b>${got} of ${total}</b></div></div>
  ${[["Received",got,ncov?"patient reports · "+plural(ncov,"compensated report"):"patient reports"],["Pending",wait,"estimated from activity"],["Therapists",board.length,done+" complete"]].map(([label,value,note])=>`<div class="metric"><small>${label}</small><b>${value}</b><span>${note}</span></div>`).join("")}</div>
+ ${pulseHTML(w)}
  <div class="deskBody"><section class="card workload">
  <div class="row between"><h2>Therapist follow-up</h2><div class="statusBar">${[["all","All"],["pending","Pending"],["done","Complete"]].map(([k,t])=>`<button data-status="${k}" aria-pressed="${desk.filter===k}">${t}</button>`).join("")}</div></div>
  <div class="query">${ico("search")}<input type="search" id="q" value="${esc(desk.query)}" placeholder="Find a therapist or patient" aria-label="Find a therapist or patient"><kbd>/</kbd></div>
@@ -468,18 +713,28 @@ function vHome(){
 }
 
 function vImport() {
-  VIEW.after = () => {
-    const drop = $("#drop"), input = $("#files");
-    input.onchange = () => { if (input.files.length) doImport([...input.files]); input.value = ""; };
-  };
-  return `<div class="head"><div><h1>Add weekly PDFs</h1><p class="lead">Download the REPORTS PDFs from WhatsApp on this laptop, then drop them here.</p></div></div>
+  VIEW.after = () => { const input = $("#files"); input.onchange = () => { if (input.files.length) doImport([...input.files]); input.value = ""; }; };
+  const sc = store.get("set/scan") || {}, F = FOLDER.h, needOk = F && FOLDER.perm && FOLDER.perm !== "granted";
+  const fold = !FOLDER.ok ? `<p class="muted">To read a folder by itself, open REPORTS Admin in Google Chrome or Microsoft Edge on this laptop. Choosing files below works everywhere.</p>`
+    : F ? `<p>Reading the folder <b>📁 ${esc(F.name)}</b>${sc.at ? ` · last checked ${esc(nice(sc.at.slice(0, 10)))} ${esc(hm(sc.at))}` : ""}${sc.n ? ` · ${plural(sc.n, "PDF")} added from it` : ""}.</p>
+      ${needOk ? `<p class="tip">After the laptop restarts, Chrome asks once more before REPORTS Admin can read the folder. Press <b>Allow and check</b>.</p>` : ""}
+      <div class="row"><button class="btn primary" data-act="scanNow">${needOk ? "Allow and check" : "Check the folder now"}</button><button class="btn ghost" data-act="pickFolder">Choose another folder</button><button class="btn ghost" data-act="stopFolder">Stop reading the folder</button></div>`
+    : `<ol class="fsteps"><li>Make one folder for the weekly PDFs, for example <b>Documents › REPORTS PDFs</b>.</li><li>In WhatsApp on this laptop, save each REPORTS PDF into that folder.</li><li>Press the button and choose that folder. REPORTS Admin then adds new PDFs by itself when you open it, and every few minutes while it is open.</li></ol><p><button class="btn primary" data-act="pickFolder">📁 Choose the PDF folder</button></p>`;
+  return `<div class="head"><div><span class="eyebrow">IMPORT</span><h1>Import PDFs</h1><p class="lead">Nothing is typed by hand. Each weekly PDF from a therapist carries that week's records inside it.</p></div></div>
+  ${folderBanner()}
+  <ol class="isteps" aria-label="How the weekly PDFs arrive">
+    <li><span aria-hidden="true">1</span><div><b>Therapists send</b><small>On Saturday each therapist taps Weekly reports → Prepare for admin → Share, and sends the PDF on WhatsApp.</small></div></li>
+    <li><span aria-hidden="true">2</span><div><b>You save the PDFs</b><small>Open WhatsApp on this laptop and download each PDF.</small></div></li>
+    <li><span aria-hidden="true">3</span><div><b>Add them here</b><small>Drop the PDFs below, or press Choose PDF files. The same PDF is never added twice.</small></div></li>
+  </ol>
   <div class="drop" id="drop">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 2h9l5 5v15H6zM14 2v6h6M12 11v6m0 0l-3-3m3 3l3-3"/></svg>
-    <h2>Drop weekly PDFs here</h2><p class="muted">Many files at once is fine. The same file is never added twice.</p>
+    <h2>Drop weekly PDFs here</h2><p class="muted">Many files at once is fine.</p>
     <p><button type="button" class="btn primary big" data-act="pickFiles">Choose PDF files</button><input type="file" id="files" accept="application/pdf,.pdf" multiple class="sr" tabindex="-1" aria-hidden="true"></p>
   </div>
   <div class="res" id="impRes" aria-live="polite">${impResults()}</div>
-  <div class="card" style="margin-top:18px"><h2>Where do the PDFs come from?</h2><p>Each therapist taps <b>Weekly reports → Prepare for admin → Share via WhatsApp</b> in the REPORTS phone app. The PDF looks like a normal report, and it also carries the week's records, so nothing needs typing here. Open WhatsApp on this laptop (WhatsApp Desktop or web.whatsapp.com), download each PDF, then add it above.</p><p>A therapist who saw a colleague's patients during leave also sends a <b>compensated report</b>. Add it here the same way: its sessions join the colleague's patient records.</p></div>`;
+  <section class="card fold"><h2>Read a folder by itself <span class="chip b">Optional</span></h2>${fold}</section>
+  <div class="card"><h2>Compensated reports</h2><p>A therapist who saw a colleague's patients during leave also sends a <b>compensated report</b>. Add it the same way: its sessions join the colleague's patient records. Then open <a href="#leave">Leave &amp; cover</a> to see that no session was missed.</p></div>`;
 }
 function impResults() {
   const res = UI.imp; if (!res) return "";
@@ -509,7 +764,7 @@ function patientRows() {
   const q = UI.pq.trim().toLowerCase(), now = today(), from = addDays(now, -28);
   return pats().filter(p => (!UI.pclinic || p.clinic === UI.pclinic) && (!UI.pther || therapistsOf(p).some(t => slug(t) === UI.pther)) && (!UI.pfield || p.field === UI.pfield)
     && (UI.pstat === "all" || (UI.pstat === "discharged" ? isDischarged(p) : !isDischarged(p)))
-    && (!q || [p.name, p.caseId, p.diagnosis, fieldName(p.field), ...therapistsOf(p)].some(x => String(x || "").toLowerCase().includes(q))))
+    && (!q || pHay(p).includes(q)))
     .map(p => { const s = sessOf(p.id), last = s[s.length - 1]; return { p, n: s.filter(x => x.attendance === "Present").length, last: last?.date || "", trend: stats(p.id, from, now).overall }; });
 }
 function vPatients() {
@@ -531,7 +786,7 @@ function patientTable() {
   if (!pats().length) return `<div class="card empty"><h2>No patients yet</h2><p>Add the therapists' weekly PDFs and patients appear here.</p><p><a class="btn red" href="#import">Add weekly PDFs</a></p></div>`;
   if (!rows.length) return `<div class="card empty"><p>No patients match these filters.</p></div>`;
   return `<p class="muted" aria-live="polite">${plural(rows.length, "patient")}</p><div class="tw"><table class="t"><caption class="sr">Patients</caption><thead><tr><th scope="col">Patient</th><th scope="col">Therapy</th><th scope="col">Clinic</th><th scope="col">Therapist</th><th scope="col" class="n">Sessions</th><th scope="col">Last session</th><th scope="col">Last 4 weeks</th><th scope="col">Status</th></tr></thead><tbody>
-  ${rows.map(({ p, n, last, trend }) => `<tr><td><a class="rowlink" href="#patient/${encodeURIComponent(p.id)}">${esc(p.name || "Unnamed")}</a><small>${esc([p.caseId && "Case " + p.caseId, [p.age && p.age + " y", p.sex].filter(Boolean).join(" · ")].filter(Boolean).join(" · "))}</small></td><td>${esc(fieldName(p.field))}</td><td>${esc(short(p.clinic))}</td><td>${esc(therapistsOf(p).join(", "))}${p.coverOnly ? `<small>Seen while compensating for ${esc(coverForOf(p))}</small>` : ""}</td><td class="n">${n}</td><td>${esc(niceS(last))}</td><td>${trendChip(trend)}</td><td>${statusChip(p)}</td></tr>`).join("")}</tbody></table></div>`;
+  ${rows.map(({ p, n, last, trend }) => `<tr><td><a class="rowlink" href="#patient/${encodeURIComponent(p.id)}">${esc(dn(p))}</a><small>${esc([pSub(p), p.caseId && "Case " + p.caseId, [p.age && p.age + " y", p.sex].filter(Boolean).join(" · ")].filter(Boolean).join(" · "))}</small></td><td>${esc(fieldName(p.field))}</td><td>${esc(short(p.clinic))}</td><td>${esc(therapistsOf(p).join(", "))}${p.coverOnly ? `<small>Seen while compensating for ${esc(coverForOf(p))}</small>` : ""}</td><td class="n">${n}</td><td>${esc(niceS(last))}</td><td>${trendChip(trend)}</td><td>${statusChip(p)}</td></tr>`).join("")}</tbody></table></div>`;
 }
 
 function vPatient(id) {
@@ -545,18 +800,37 @@ function vPatient(id) {
   const asm = store.get("asm/" + id) || [];
   const totals = { present: st.present.length, minutes: st.minutes };
   const cvS = all.filter(s => s.cover && s.attendance === "Present"), hand = (I.hand.get(id) || []).sort((a, b) => b._mon.localeCompare(a._mon)), main0 = I.link.get(id);
-  const cvNote = p.coverOnly ? `<div class="card cvn"><p><span aria-hidden="true">🤝</span> ${esc(p.name || "This patient")} was seen by ${esc([...new Set(all.map(s => s.therapist).filter(Boolean))].join(", ") || "a colleague")} while compensating for <b>${esc(coverForOf(p))}</b>. ${main0 ? `These sessions are part of the <a href="#patient/${encodeURIComponent(main0)}">main record</a>.` : `When ${esc(coverForOf(p))}'s own weekly PDF for this patient arrives, these sessions join that record.`}</p></div>`
+  const cvNote = p.coverOnly ? `<div class="card cvn"><p><span aria-hidden="true">🤝</span> ${esc(dn(p))} was seen by ${esc([...new Set(all.map(s => s.therapist).filter(Boolean))].join(", ") || "a colleague")} while compensating for <b>${esc(coverForOf(p))}</b>. ${main0 ? `These sessions are part of the <a href="#patient/${encodeURIComponent(main0)}">main record</a>.` : `When ${esc(coverForOf(p))}'s own weekly PDF for this patient arrives, these sessions join that record. <a href="#leave">Join it now on Leave &amp; cover →</a>`}</p></div>`
     : cvS.length ? `<div class="card cvn"><p><span aria-hidden="true">🤝</span> Includes ${plural(cvS.length, "session")} given by ${esc([...new Set(cvS.map(s => s.therapist))].join(", "))} while compensating for ${esc([...new Set(cvS.map(s => s.cover))].join(", "))}.</p></div>` : "";
   const allChange = avg(st.meas.filter(m => m.sc !== "mas" && m.base && m.lastEver).map(m => m.lastEver.v - m.base.v));
+  const fl = flagsOf(p), dc = docCheck(p), code = codeOf(p);
+  const codeLine = code ? `<p class="pcode">Patient code <b>${esc(code)}</b>${p.caseId ? ` · Case ${esc(p.caseId)}` : ""}${realOf(p) ? "" : ` · <a href="#pnCard" data-act="focusName">Add the name (only on this laptop)</a>`}</p>` : "";
+  const flagCard = fl.length ? `<section class="card flagc"><div class="row between"><h2>Needs a look</h2><button class="btn sm" data-act="revFlags" data-id="${esc(id)}">Mark reviewed</button></div>${flagChips(fl)}</section>` : "";
+  const loCard = `<section class="card lo" id="pnCard"><h2>Name and referral <small>only on this laptop</small></h2>
+    <div class="grid g2" style="margin-top:8px">
+      <div class="f"><label for="pnReal">Patient's name</label><input id="pnReal" value="${esc(realOf(p))}" autocomplete="off" placeholder="Full name"><small class="hint">Reports print this name above the code. Leave it empty to write the name by hand on the printout.</small></div>
+      <div class="f"><label for="pnRef">Referring doctor</label><input id="pnRef" value="${esc(p.refDoc || "")}" autocomplete="off" placeholder="Doctor's name and hospital"${p.selfRef ? " disabled" : ""}><label class="ck"><input type="checkbox" id="pnSelf"${p.selfRef ? " checked" : ""}> Self-referred (no doctor's referral)</label></div>
+    </div>
+    <label class="ck"><input type="checkbox" id="pnCons"${p.paperConsent ? " checked" : ""}> Consent form signed on paper and kept at the clinic</label>
+    <div class="revs"><b>Doctor's reviews</b><small class="hint">For continued physiotherapy the treating doctor reviews the patient every 3 weeks. Add each review date.</small>
+      ${dc.revs.length ? `<ul>${[...dc.revs].reverse().map(d => `<li>${esc(dayName(d))} ${esc(nice(d))} <button class="btn sm ghost" data-act="delRev" data-id="${esc(id)}" data-d="${esc(d)}" aria-label="Remove the review of ${esc(nice(d))}">Remove</button></li>`).join("")}</ul>` : ""}
+      <div class="row"><label for="pnRevD" class="sr">Review date</label><input id="pnRevD" type="date" value="${esc(today())}" max="${esc(today())}" style="width:auto"><button class="btn sm" data-act="addRev" data-id="${esc(id)}">Add review</button></div></div>
+  </section>`;
+  const rcCard = `<section class="card"><div class="row between"><h2>Records check</h2>${pctChip(dc.pct)}</div><ul class="chk">${dc.items.map(it => `<li class="${it.ok === null ? "na" : it.ok ? "ok" : "no"}"><span class="ci" aria-hidden="true">${it.ok === null ? "–" : it.ok ? "✓" : "✕"}</span><span><b>${esc(it.t)}</b><small>${esc(it.ok === null ? "Not needed yet" : it.d)}</small></span>${it.ok === false ? `<em>${it.who === "here" ? "You, on this page" : "Therapist, on the phone"}</em>` : ""}</li>`).join("")}</ul></section>`;
   VIEW.after = () => {
-    const n = $("#adminNotes"); if (n) n.onchange = async () => { await store.put("pat/" + id, { ...P(id), adminNotes: n.value }); log("edit", `Notes updated for ${p.name}`); toast("Notes saved"); };
+    const n = $("#adminNotes"); if (n) n.onchange = async () => { await store.put("pat/" + id, { ...P(id), adminNotes: n.value }); log("edit", `Notes updated for ${dn(p)}`); toast("Notes saved"); };
+    const save = async (patch, msg) => { await store.put("pat/" + id, { ...P(id), ...patch }); dirty(); log("edit", msg); toast("Saved on this laptop"); };
+    $("#pnReal").onchange = async e => { const v = e.target.value.trim(); await save({ realName: v }, `${v ? "Name saved" : "Name removed"} for ${p.name}`); const h = $("main h1"); if (h) h.textContent = dn(P(id)); };
+    $("#pnRef").onchange = e => save({ refDoc: e.target.value.trim() }, `Referring doctor saved for ${p.name}`);
+    $("#pnSelf").onchange = async e => { $("#pnRef").disabled = e.target.checked; await save({ selfRef: e.target.checked }, `${p.name} marked ${e.target.checked ? "self-referred" : "referred by a doctor"}`); };
+    $("#pnCons").onchange = e => save({ paperConsent: e.target.checked }, `Paper consent ${e.target.checked ? "noted" : "removed"} for ${p.name}`);
   };
   return `<p><a href="#patients">← All patients</a></p>
   <div class="phead">
-    <div class="card"><div class="row between"><h1>${esc(p.name || "Unnamed")}</h1>${statusChip(p)}</div>
+    <div class="card"><div class="row between"><div><h1>${esc(dn(p))}</h1>${codeLine}</div>${statusChip(p)}</div>
       <div class="facts">
         <div><span>Therapy</span>${esc(fieldName(p.field))}</div><div><span>Clinic</span>${esc(short(p.clinic))}</div><div><span>Therapist</span>${esc(therapistsOf(p).join(", ") || "—")}</div>
-        <div><span>Case number</span>${esc(p.caseId || "—")}</div><div><span>Age / sex</span>${esc([p.age && p.age + " years", p.sex].filter(Boolean).join(" · ") || "—")}</div><div><span>Started</span>${esc(nice(p.startDate || first))}</div>
+        <div><span>Case number</span>${esc(p.caseId || "—")}</div><div><span>Referred by</span>${esc(p.selfRef ? "Self-referred" : p.refDoc || "—")}</div><div><span>Age / sex</span>${esc([p.age && p.age + " years", p.sex].filter(Boolean).join(" · ") || "—")}</div><div><span>Started</span>${esc(nice(p.startDate || first))}</div>
         <div style="grid-column:1/-1"><span>Diagnosis</span>${esc(p.diagnosis || "—")}</div>
         ${goals.length ? `<div style="grid-column:1/-1"><span>Goals</span><ol style="margin:2px 0 0;padding-left:20px">${goals.map(g => `<li>${esc(g)}</li>`).join("")}</ol></div>` : ""}
       </div></div>
@@ -568,13 +842,14 @@ function vPatient(id) {
       ${isDischarged(p) ? `<button class="btn ghost" data-act="reactivate" data-id="${esc(id)}">Mark as active again</button>` : ""}
     </div>
   </div>
-  ${cvNote}
+  ${cvNote}${flagCard}
   <div class="tiles" style="margin-top:18px">
     <div class="tile"><span>Sessions attended</span><b>${totals.present}</b><small>${st.attPct === null ? "" : st.attPct + "% attendance"}</small></div>
     <div class="tile" style="--c:var(--red)"><span>Therapy time</span><b>${round(totals.minutes / 60, 1) ?? 0} h</b><small>${totals.minutes} minutes</small></div>
     <div class="tile" style="--c:var(--yel)"><span>Weekly reports</span><b>${Object.keys(rcv).length}</b><small>received</small></div>
     <div class="tile" style="--c:var(--grn)"><span>Change since start</span><b>${allChange === null ? "—" : changeTxt(allChange)}</b><small>average of outcome scores</small></div>
   </div>
+  <div class="grid g2 pmid">${loCard}${rcCard}</div>
   ${st.weekly.some(w => w.v !== null) || st.pain.length ? `<section class="card"><h2>Progress by week</h2>${weekChart(st)}${st.pain.length ? '<p class="muted small">Pain is shown ×10 on the same scale, so lower is better.</p>' : ""}</section>` : ""}
   ${st.meas.some(m => m.base || m.lastEver) ? `<section class="card"><h2>Outcome measures</h2><div class="tw"><table class="t"><thead><tr><th scope="col">Measure</th><th scope="col">First recorded</th><th scope="col">Latest</th><th scope="col" class="n">Change</th></tr></thead><tbody>${st.meas.filter(m => m.base || m.lastEver).map(m => `<tr><td>${esc(m.n)}${m.goal ? `<small>${esc(m.goal)}</small>` : ""}</td><td>${esc(label(m.sc, m.base?.raw))}<small>${esc(niceS(m.base?.d))}</small></td><td>${esc(label(m.sc, m.lastEver?.raw))}<small>${esc(niceS(m.lastEver?.d))}</small></td><td class="n">${m.base && m.lastEver ? changeTxt(m.lastEver.v - m.base.v) : "—"}</td></tr>`).join("")}</tbody></table></div></section>` : ""}
   <section class="card"><h2>Weekly reports</h2>${wks.length ? wks.map(w => { const ws = stats(id, w._mon, addDays(w._mon, 6)); return `<div class="week"><h3>Week of ${esc(weekLabel(w._mon))} ${trendChip(ws.overall)} ${rcv[w._mon] ? `<span class="chip b">Received ${esc(niceS(rcv[w._mon].at.slice(0, 10)))}</span>` : ""}</h3>
@@ -586,12 +861,14 @@ function vPatient(id) {
   <div class="grid g2" style="margin-top:18px">
     <section class="card"><h2><label for="adminNotes">Admin notes</label></h2><p class="muted small">Only on this laptop. Saved when you click outside the box.</p><textarea id="adminNotes">${esc(p.adminNotes || "")}</textarea></section>
     <section class="card"><h2>Saved documents</h2>${saved.length ? `<ul style="padding-left:18px;margin:0">${saved.map(s => `<li><a href="#editor" data-act="openSaved" data-id="${esc(s.id)}">${esc(s.title)}</a> <span class="muted small">${esc(nice(s.at.slice(0, 10)))}</span></li>`).join("")}</ul>` : '<p class="muted">Reports you save appear here.</p>'}
-    ${same.length ? `<h2 style="margin-top:14px">Same name, other records</h2><ul style="padding-left:18px;margin:0">${same.map(o => `<li><a href="#patient/${encodeURIComponent(o.id)}">${esc(o.name)}</a> · ${esc(fieldName(o.field))} · ${esc(therapistsOf(o).join(", "))}</li>`).join("")}</ul>` : ""}</section>
+    ${same.length ? `<h2 style="margin-top:14px">Same name, other records</h2><ul style="padding-left:18px;margin:0">${same.map(o => `<li><a href="#patient/${encodeURIComponent(o.id)}">${esc(dn(o))}</a> · ${esc(fieldName(o.field))} · ${esc(therapistsOf(o).join(", "))}</li>`).join("")}</ul>` : ""}</section>
   </div>`;
 }
 
 function therStats(t, from, to) {
-  const attAll = idx().att.filter(a => a.slug === t.slug && a.date >= from && a.date <= to), att = attAll.filter(a => a.inAt), leave = attAll.filter(a => a.leave);
+  const att0 = idx().att.filter(a => a.slug === t.slug && a.date >= from && a.date <= to);
+  const noted = store.all("lvn").filter(n => n.slug === t.slug && n.date >= from && n.date <= to && !att0.some(a => a.date === n.date && a.leave)).map(n => ({ date: n.date, slug: n.slug, name: n.name, leave: n.kind, coverBy: n.by, note: n.note, noted: true, clinic: "" }));
+  const attAll = [...att0, ...noted].sort((a, b) => a.date.localeCompare(b.date)), att = att0.filter(a => a.inAt), leave = attAll.filter(a => a.leave);
   const ses = [], got = []; idx().own.forEach(list => list.forEach(s => { if (s.date < from || s.date > to) return; if (slug(s.therapist) === t.slug) ses.push(s); else if (s.cover && sameName(s.cover, t.name)) got.push(s); }));
   const present = ses.filter(s => s.attendance === "Present");
   const ins = att.map(a => minsOfDay(a.inAt)).filter(x => x !== null);
@@ -628,14 +905,14 @@ function vTherapist(sl) {
     <div class="tile" style="--c:var(--sky)"><span>Average weekly points</span><b>${s.avgPts === null ? "—" : Math.round(s.avgPts)}</b><small>from the phone app</small></div>
   </div>
   <section class="card keyc"><h2>Backup key</h2>${t.rec ? `<p>If ${esc(t.name)} forgets the app passcode, they tap <b>Use my backup key</b> on the passcode screen and type this key, then choose a new passcode. Their records stay on the phone.</p><p><button class="btn" data-act="showKey" data-id="${esc(sl)}">Show backup key</button><code id="keyOut" class="key" hidden></code></p><p class="muted small">From the weekly PDF of ${esc(nice(t.recAt.slice(0, 10)))}. Read it to the therapist yourself; don't forward it.</p>` : `<p class="muted">No key yet. It arrives with ${esc(t.name)}'s next weekly PDF.</p>`}</section>
-  <section class="card"><h2>Attendance log</h2>${s.attAll.length ? `<div class="tw"><table class="t"><thead><tr><th scope="col">Date</th><th scope="col">Clinic</th><th scope="col">Check-in</th><th scope="col">Check-out</th><th scope="col" class="n">Hours</th></tr></thead><tbody>${s.attAll.map(a => `<tr><td>${esc(dayName(a.date))} ${esc(nice(a.date))}</td><td>${esc(short(a.clinic))}</td><td>${a.leave === "full" ? `<span class="chip a">Leave</span>${a.coverBy ? `<small>compensated by ${esc(a.coverBy)}</small>` : ""}` : esc(a.in || hm(a.inAt) || "—") + (a.leave ? `<small>half-day leave${a.coverBy ? " · " + esc(a.coverBy) : ""}</small>` : "")}</td><td>${esc(a.out || hm(a.outAt) || "—")}</td><td class="n">${a.inAt && a.outAt ? round((new Date(a.outAt) - new Date(a.inAt)) / 36e5, 1) : "—"}</td></tr>`).join("")}</tbody></table></div>` : '<p class="muted">No check-ins this month.</p>'}</section>
+  <section class="card"><h2>Attendance log</h2>${s.attAll.length ? `<div class="tw"><table class="t"><thead><tr><th scope="col">Date</th><th scope="col">Clinic</th><th scope="col">Check-in</th><th scope="col">Check-out</th><th scope="col" class="n">Hours</th></tr></thead><tbody>${s.attAll.map(a => `<tr><td>${esc(dayName(a.date))} ${esc(nice(a.date))}</td><td>${esc(short(a.clinic))}</td><td>${a.leave === "full" ? `<span class="chip a">Leave</span>${a.coverBy ? `<small>compensated by ${esc(a.coverBy)}</small>` : ""}${a.noted ? "<small>noted in REPORTS Admin</small>" : ""}` : esc(a.in || hm(a.inAt) || "—") + (a.leave ? `<small>half-day leave${a.coverBy ? " · " + esc(a.coverBy) : ""}${a.noted ? " · noted in REPORTS Admin" : ""}</small>` : "")}</td><td>${esc(a.out || hm(a.outAt) || "—")}</td><td class="n">${a.inAt && a.outAt ? round((new Date(a.outAt) - new Date(a.inAt)) / 36e5, 1) : "—"}</td></tr>`).join("")}</tbody></table></div>` : '<p class="muted">No check-ins this month.</p>'}</section>
   ${leaveCover(s, "card")}
-  <section class="card"><h2>Patients this month</h2>${s.pids.length ? `<div class="tw"><table class="t"><thead><tr><th scope="col">Patient</th><th scope="col">Therapy</th><th scope="col" class="n">Sessions</th><th scope="col" class="n">Minutes</th><th scope="col">Trend</th></tr></thead><tbody>${s.pids.map(id => { const p = P(id) || {}, ps = s.present.filter(x => x.patientId === id); return `<tr><td><a class="rowlink" href="#patient/${encodeURIComponent(id)}">${esc(p.name || "Unnamed")}</a></td><td>${esc(fieldName(p.field))}</td><td class="n">${ps.length}</td><td class="n">${ps.reduce((a, x) => a + (Number(x.duration) || 0), 0)}</td><td>${trendChip(stats(id, from, to).overall)}</td></tr>`; }).join("")}</tbody></table></div>` : '<p class="muted">No sessions this month.</p>'}</section>
+  <section class="card"><h2>Patients this month</h2>${s.pids.length ? `<div class="tw"><table class="t"><thead><tr><th scope="col">Patient</th><th scope="col">Therapy</th><th scope="col" class="n">Sessions</th><th scope="col" class="n">Minutes</th><th scope="col">Trend</th></tr></thead><tbody>${s.pids.map(id => { const p = P(id) || {}, ps = s.present.filter(x => x.patientId === id); return `<tr><td><a class="rowlink" href="#patient/${encodeURIComponent(id)}">${esc(dn(p))}</a></td><td>${esc(fieldName(p.field))}</td><td class="n">${ps.length}</td><td class="n">${ps.reduce((a, x) => a + (Number(x.duration) || 0), 0)}</td><td>${trendChip(stats(id, from, to).overall)}</td></tr>`; }).join("")}</tbody></table></div>` : '<p class="muted">No sessions this month.</p>'}</section>
   <section class="card"><h2>Weekly points</h2>${s.pts.length ? `<div class="tw"><table class="t"><thead><tr><th scope="col">Week</th><th scope="col" class="n">Total</th>${["improve", "punctual", "regular", "therapy", "patients", "learn"].map(k => `<th scope="col" class="n">${esc(PNAMES[k])}</th>`).join("")}</tr></thead><tbody>${s.pts.map(x => `<tr><td>${esc(weekLabel(x.week))}</td><td class="n"><b>${Math.round(x.total)}</b></td>${["improve", "punctual", "regular", "therapy", "patients", "learn"].map(k => `<td class="n">${x.pillars?.[k] ?? "—"}</td>`).join("")}</tr>`).join("")}</tbody></table></div>` : '<p class="muted">No points received this month.</p>'}</section>`;
 }
 function leaveCover(s, mode) {
   if (!s.leave.length && !s.coverGiven.length && !s.coverGot.length) return "";
-  const pn = id => (P(id) || {}).name || "Unnamed", tb = mode === "card" ? "t" : "dt";
+  const pn = id => dn(P(id) || {}), tb = mode === "card" ? "t" : "dt";
   const by = [...new Set(s.leave.map(a => a.coverBy).filter(Boolean))];
   const leaveP = s.leave.length ? `<p><b>Leave:</b> ${esc(spans(s.leave.filter(a => a.leave === "full").map(a => a.date)) || "—")}${s.leave.some(a => a.leave === "half") ? ` · half day: ${esc(spans(s.leave.filter(a => a.leave === "half").map(a => a.date)))}` : ""}${by.length ? ` · compensated by ${esc(by.join(", "))}` : ""}</p>` : "";
   const tab = (rows, who) => `<table class="${tb}"><thead><tr><th scope="col">Date</th><th scope="col">Patient</th><th scope="col">${who}</th><th scope="col" class="n">Minutes</th></tr></thead><tbody>${[...rows].sort((a, b) => a.date.localeCompare(b.date) || pn(a.patientId).localeCompare(pn(b.patientId))).map(x => `<tr><td>${esc(dayName(x.date))} ${esc(niceS(x.date))}</td><td>${esc(pn(x.patientId))}</td><td>${esc(who === "Compensating for" ? x.cover : x.therapist)}</td><td class="n">${esc(x.duration || "")}</td></tr>`).join("")}</tbody></table>`;
@@ -643,6 +920,98 @@ function leaveCover(s, mode) {
   const got = s.coverGot.length ? `<h3>Compensated by colleagues: ${plural(s.coverGot.length, "session")}</h3>${mode === "card" ? `<div class="tw">${tab(s.coverGot, "Compensated by")}</div>` : tab(s.coverGot, "Compensated by")}` : "";
   return mode === "card" ? `<section class="card lcv"><h2>Leave and compensation</h2>${leaveP}${given}${got}</section>` : `<h2>Leave and compensation</h2>${leaveP}${given}${got}`;
 }
+/* ---------- Clinical review page ---------- */
+function vClinical(sub) {
+  const clinics = clinicList(); if (!clinics.includes(UI.cClinic)) UI.cClinic = "";
+  const c = UI.cClinic, now = today(), from = addDays(now, -27), care = pats().filter(p => inCare(p) && (!c || p.clinic === c));
+  const fl = flagList(c), st = new Map(care.map(p => [p.id, stats(p.id, from, now)]));
+  const tr = [...st.values()].map(s => s.overall), imp = tr.filter(t => t === "Improving").length, scored = tr.filter(t => ["Improving", "Stable", "Needs attention"].includes(t)).length;
+  const dc = docScope(c).map(p => ({ p, r: docCheck(p) })), docPct = avg(dc.map(x => x.r.pct).filter(v => v !== null));
+  const T = {};
+  dc.forEach(({ p, r }) => { const t = therapistsOf(p).slice(-1)[0] || p.therapist || "—"; const o = T[t] ||= { t, rows: [], miss: {} }; o.rows.push({ p, r }); r.miss.forEach(m => { o.miss[m.t] = (o.miss[m.t] || 0) + 1; }); });
+  const ther = Object.values(T).sort((a, b) => (avg(a.rows.map(x => x.r.pct).filter(v => v !== null)) ?? 0) - (avg(b.rows.map(x => x.r.pct).filter(v => v !== null)) ?? 0));
+  const load = {}, fld = {};
+  care.forEach(p => {
+    const s = st.get(p.id), t = therapistsOf(p).slice(-1)[0] || p.therapist || "—", o = load[t] ||= { t, n: 0, ses: 0, mark: 0, Improving: 0, Stable: 0, "Needs attention": 0, flags: 0 };
+    o.n++; o.ses += s.present.length; o.mark += s.present.length + s.absent.length + s.cancelled.length; if (s.overall in o) o[s.overall]++; if (fl.some(x => x.p.id === p.id)) o.flags++;
+    const f = fieldName(p.field) || "Other", q = fld[f] ||= { f, n: 0, ses: 0, imp: 0, ch: [] };
+    q.n++; q.ses += s.present.length; if (s.overall === "Improving") q.imp++;
+    const all = sessOf(p.id), sa = stats(p.id, all[0]?.date || now, all[all.length - 1]?.date || now), ch = avg(sa.meas.filter(m => m.sc !== "mas" && m.base && m.lastEver).map(m => m.lastEver.v - m.base.v)); if (ch !== null) q.ch.push(ch);
+  });
+  VIEW.after = () => { if (sub === "records") $("#records")?.scrollIntoView(); };
+  const who = w => w === "here" ? "You, on the patient page" : "Therapist, on the phone";
+  return `<div class="head"><div><span class="eyebrow">CLINICAL REVIEW</span><h1>Clinical review</h1><p class="lead">Patients who need a look, records checked against Indian physiotherapy standards, and how each therapy is going. Worked out from the weekly records with simple rules, on this laptop.</p></div>
+    <div class="row"><label for="cc" class="sr">Clinic</label><select id="cc" data-ui="cClinic" style="width:auto">${opt("", "All clinics", c)}${clinics.map(x => opt(x, short(x), c)).join("")}</select></div></div>
+  <div class="tiles">
+    <div class="tile"><span>Patients in care</span><b>${care.length}</b><small>sessions in the last 6 weeks</small></div>
+    <div class="tile" style="--c:var(--grn)"><span>Improving</span><b>${scored ? Math.round(imp * 100 / scored) + "%" : "—"}</b><small>${scored ? `${imp} of ${plural(scored, "patient")} with scores, 4 weeks` : "no scores in 4 weeks"}</small></div>
+    <div class="tile" style="--c:var(--red)"><span>Need a look</span><b>${fl.length}</b><small>${fl.filter(x => sevOf(x.f) === 3).length} urgent</small></div>
+    <div class="tile" style="--c:var(--yel)"><span>Records complete</span><b>${docPct === null ? "—" : Math.round(docPct) + "%"}</b><small>${plural(dc.length, "patient")} checked</small></div>
+  </div>
+  <section class="card" aria-labelledby="flH"><div class="row between"><h2 id="flH">Patients to look at</h2><span class="muted small">Mark reviewed hides a patient for 2 weeks</span></div>
+    ${fl.length ? `<div class="flags">${fl.map(({ p, f }) => `<div class="flag"><div class="fp"><a href="#patient/${encodeURIComponent(p.id)}"><b>${esc(dn(p))}</b></a><small>${esc([pSub(p), fieldName(p.field), short(p.clinic), therapistsOf(p).join(", ")].filter(Boolean).join(" · "))}</small></div>${flagChips(f)}<div class="fa"><button class="btn sm" data-act="revFlags" data-id="${esc(p.id)}">Mark reviewed</button></div></div>`).join("")}</div>` : `<p class="muted">Nothing needs a look right now. Flags appear when scores drop, pain goes up, a patient stops coming, attendance falls or progress stays flat.</p>`}
+  </section>
+  <section class="card" id="records" aria-labelledby="rcH"><div class="row between"><h2 id="rcH">Records check</h2>${pctChip(docPct === null ? null : Math.round(docPct))}</div>
+    <p class="muted">What a physiotherapy centre in India is asked to keep for every patient: consent, diagnosis and the doctor's referral, first assessment, goals and a care plan, regular scores, the treating doctor's review after three weeks of continued care, and a discharge summary. REPORTS dates and names every session by itself.</p>
+    ${ther.length ? `<div class="tw" style="margin-top:10px"><table class="t"><thead><tr><th scope="col">Therapist</th><th scope="col" class="n">Patients</th><th scope="col">Complete</th><th scope="col">Missing most often</th></tr></thead><tbody>${ther.map(o => { const v = avg(o.rows.map(x => x.r.pct).filter(x => x !== null)); const mm = Object.entries(o.miss).sort((a, b) => b[1] - a[1]).slice(0, 3); return `<tr><td><b>${esc(o.t)}</b></td><td class="n">${o.rows.length}</td><td>${pctChip(v === null ? null : Math.round(v))}</td><td>${mm.length ? esc(mm.map(([k, n]) => `${k} (${n})`).join(", ")) : "Nothing"}</td></tr>`; }).join("")}</tbody></table></div>
+    ${ther.map(o => `<details class="rcd"><summary>${esc(o.t)}: ${plural(o.rows.length, "patient")}</summary><ul class="rcl">${o.rows.sort((a, b) => (a.r.pct ?? 101) - (b.r.pct ?? 101)).map(({ p, r }) => `<li><a href="#patient/${encodeURIComponent(p.id)}"><b>${esc(dn(p))}</b></a>${pctChip(r.pct)}<span>${r.miss.length ? r.miss.map(m => `<span class="mchip ${m.who}" title="${esc(who(m.who))}">${esc(m.t)}<small>${m.who === "here" ? "you" : "phone"}</small></span>`).join("") : '<span class="muted small">All kept</span>'}</span></li>`).join("")}</ul></details>`).join("")}` : '<p class="muted">No patients in care yet.</p>'}
+  </section>
+  <div class="grid" style="margin-top:18px">
+    <section class="card"><h2>Caseload by therapist</h2><p class="muted small">Last 4 weeks</p>${Object.keys(load).length ? `<div class="tw"><table class="t"><thead><tr><th scope="col">Therapist</th><th scope="col" class="n">Patients</th><th scope="col" class="n">Sessions</th><th scope="col" class="n">Attendance</th><th scope="col" class="n">Improving</th><th scope="col" class="n">Need a look</th></tr></thead><tbody>${Object.values(load).sort((a, b) => b.n - a.n).map(o => `<tr><td>${esc(o.t)}</td><td class="n">${o.n}</td><td class="n">${o.ses}</td><td class="n">${o.mark ? Math.round(o.ses * 100 / o.mark) + "%" : "—"}</td><td class="n">${o.Improving}</td><td class="n">${o.flags}</td></tr>`).join("")}</tbody></table></div>` : '<p class="muted">No sessions yet.</p>'}</section>
+    <section class="card"><h2>Outcomes by therapy</h2><p class="muted small">Change since each patient started, out of 100</p>${Object.keys(fld).length ? `<div class="tw"><table class="t"><thead><tr><th scope="col">Therapy</th><th scope="col" class="n">Patients</th><th scope="col" class="n">Sessions</th><th scope="col" class="n">Average change</th><th scope="col" class="n">Improving</th></tr></thead><tbody>${Object.values(fld).sort((a, b) => b.n - a.n).map(q => `<tr><td>${esc(q.f)}</td><td class="n">${q.n}</td><td class="n">${q.ses}</td><td class="n">${q.ch.length ? changeTxt(avg(q.ch)) : "—"}</td><td class="n">${q.imp}</td></tr>`).join("")}</tbody></table></div>` : '<p class="muted">No sessions yet.</p>'}</section>
+  </div>`;
+}
+
+/* ---------- Leave & cover page ---------- */
+function vLeave() {
+  const cur = monday(today()), w = /^\d{4}-\d{2}-\d{2}$/.test(UI.lvWeek || "") ? monday(UI.lvWeek) : cur, end = addDays(w, 6), days = [0, 1, 2, 3, 4, 5].map(i => addDays(w, i));
+  const ts = therList(), L = leaveDays(w, end), I = idx(), now = today(), checks = coverChecks(w, end), loose = looseCovers();
+  const open = checks.filter(x => !x.done), shut = checks.filter(x => x.done);
+  const given = {}; I.own.forEach((list, pid) => list.forEach(s => { if (!s.cover || s.date < w || s.date > end) return; const k = slug(s.therapist) + "|" + s.date, o = given[k] ||= { for: new Set(), pids: new Set() }; o.for.add(s.cover); o.pids.add(pid); }));
+  const cell = (t, d) => {
+    const l = L.find(x => x.date === d && x.slug === t.slug), cv = given[t.slug + "|" + d], a = I.att.find(x => x.date === d && x.slug === t.slug && x.inAt && !x.leave);
+    const out = [];
+    if (l) out.push(`<span class="lvc l">🌴 ${l.kind === "half" ? "Half day" : "Leave"}</span>${l.by ? `<small>by ${esc(l.by)}</small>` : ""}${l.src === "note" ? `<small class="nt">noted here</small>` : ""}`);
+    if (cv) out.push(`<span class="lvc c">🤝 For ${esc([...cv.for].join(", "))}</span><small>${plural(cv.pids.size, "patient")}</small>`);
+    if (a && !l) out.push(`<span class="lvc p">✓ ${esc(a.in || hm(a.inAt))}</span>`);
+    return out.join("") || (d > now ? "" : `<span class="lvc e" aria-label="Nothing recorded">·</span>`);
+  };
+  const rows = ts.map(t => `<tr${t.branch ? ` data-b="${esc(t.branch)}"` : ""}><th scope="row"><b>${esc(t.name)}</b><small>${esc((t.clinics || []).map(short).join(" · "))}</small></th>${days.map(d => `<td class="${d === now ? "today" : ""}">${cell(t, d)}</td>`).join("")}</tr>`).join("");
+  const todayL = leaveDays(now, now), todayC = Object.entries(given).filter(([k]) => k.endsWith("|" + now));
+  const chkHTML = x => {
+    if (x.kind === "leave") {
+      const l = x.l, head = `${dayName(l.date)} ${niceS(l.date)} · <b>${esc(l.name)}</b> on leave${l.by ? ` · compensated by ${esc(l.by)}` : ""}`;
+      if (x.ok) return `<li class="ok"><span class="ci" aria-hidden="true">✓</span><div>${head}<small>All ${plural(x.regs.length, "regular patient")} have a session recorded that day.</small></div></li>`;
+      const names = x.missing.map(p => `<a href="#patient/${encodeURIComponent(p.id)}">${esc(dn(p))}</a>`).join(", ");
+      return `<li class="${x.wait ? "wait" : "no"}"><span class="ci" aria-hidden="true">${x.wait ? "⏳" : "!"}</span><div>${head}<small>${x.missing.length} of ${plural(x.regs.length, "regular patient")} ${x.missing.length === 1 ? "has" : "have"} no session recorded that day: ${names}. ${x.wait ? "The compensated report comes at the weekend." : `Ask ${esc(l.by || "the colleague who compensated")} for the compensated report, or mark it checked if the patient did not come.`}</small></div>${x.done ? "" : `<button class="btn sm" data-act="chk" data-k="${esc(x.key)}">Mark checked</button>`}</li>`;
+    }
+    if (x.kind === "noleave") return `<li class="no"><span class="ci" aria-hidden="true">!</span><div>${dayName(x.date)} ${niceS(x.date)} · <b>${esc(x.by)}</b> compensated for ${esc(x.for)} (${plural(x.pids.size, "patient")})<small>No leave is recorded for ${esc(x.for)} that day. Note the leave, or mark it checked.</small></div>${x.done ? "" : `<div class="row"><button class="btn sm" data-act="noteLeave" data-d="${esc(x.date)}" data-n="${esc(x.for)}" data-by="${esc(x.by)}">Note the leave</button><button class="btn sm ghost" data-act="chk" data-k="${esc(x.key)}">Mark checked</button></div>`}</li>`;
+    if (x.kind === "mismatch") return `<li class="no"><span class="ci" aria-hidden="true">!</span><div>${dayName(x.date)} ${niceS(x.date)} · You noted leave for <b>${esc(x.n.name)}</b><small>The phone shows a check-in at ${esc(x.a.in || hm(x.a.inAt))} that day.</small></div>${x.done ? "" : `<div class="row"><button class="btn sm" data-act="delNote" data-k="${esc(x.n.date + "_" + x.n.slug)}">Remove my note</button><button class="btn sm ghost" data-act="chk" data-k="${esc(x.key)}">Mark checked</button></div>`}</li>`;
+    return "";
+  };
+  const joinHTML = c => {
+    const forN = coverForOf(c), opts = pats().filter(o => !o.coverOnly && (!c.clinic || !o.clinic || o.clinic === c.clinic)).sort((a, b) => (therapistsOf(b).some(t => sameName(t, forN)) - therapistsOf(a).some(t => sameName(t, forN))) || dn(a).localeCompare(dn(b)));
+    const ds = (I.own.get(c.id) || []).map(s => s.date), waitW = ds.length && addDays(monday(ds[ds.length - 1]), 13) >= now;
+    return `<li><div><b>${esc(dn(c))}</b> · seen by ${esc([...new Set((I.own.get(c.id) || []).map(s => s.therapist).filter(Boolean))].join(", ") || "a colleague")} while compensating for ${esc(forN)}<small>${plural(ds.length, "session")}${ds.length ? ": " + esc(spans(ds)) : ""}. ${waitW ? `It joins by itself when ${esc(forN)}'s weekly PDF for this patient arrives, or join it now.` : "Choose the patient it belongs to."}</small></div>
+      <div class="row"><label class="sr" for="jn_${esc(c.id)}">Patient</label><select id="jn_${esc(c.id)}" style="width:auto;max-width:280px">${opts.map(o => opt(o.id, `${dn(o)}${pSub(o) ? " (" + pSub(o) + ")" : ""} · ${therapistsOf(o).join(", ")}`, "")).join("")}${opt("none", "Keep as a separate patient", "")}</select><button class="btn sm" data-act="join" data-id="${esc(c.id)}">Join</button></div></li>`;
+  };
+  const m = ym(w), [mf, mt] = monthRange(m), reg = leaveDays(mf, mt);
+  return `<div class="head"><div><span class="eyebrow">LEAVE &amp; COVER</span><h1>Leave &amp; cover</h1><p class="lead">Who is on leave, who compensated, and checks so that no session is missed.</p></div>
+    <div class="row"><button class="btn primary" data-act="noteLeave">🌴 Note a leave</button></div></div>
+  <section class="card today2"><h2>Today, ${esc(dayName(now))} ${esc(nice(now))}</h2>${todayL.length || todayC.length ? `<ul class="tdl">${todayL.map(l => `<li><span aria-hidden="true">🌴</span><b>${esc(l.name)}</b> ${l.kind === "half" ? "half day" : "on leave"}${l.by ? ` · compensated by <b>${esc(l.by)}</b>` : " · <span class=\"chip a\">No one named to compensate</span>"}${l.note ? ` · ${esc(l.note)}` : ""}${l.src === "note" ? ' <span class="chip">noted here</span>' : ""}</li>`).join("")}${todayC.map(([k, o]) => `<li><span aria-hidden="true">🤝</span><b>${esc(ts.find(t => k.startsWith(t.slug + "|"))?.name || k.split("|")[0])}</b> compensating for ${esc([...o.for].join(", "))}</li>`).join("")}</ul>` : `<p class="muted">No leave noted for today. When a therapist calls in, press <b>Note a leave</b> so their patients are looked after.</p>`}</section>
+  ${loose.length ? `<section class="card" style="border-left:5px solid var(--yel)"><h2>Compensated records to join</h2><p class="muted">Sessions a colleague gave while compensating. Join each one to the patient's own record so the reports count every session.</p><ul class="jl">${loose.map(joinHTML).join("")}</ul></section>` : ""}
+  <section class="card"><div class="row between"><h2>Week of ${esc(weekLabel(w))}</h2><div class="row"><button class="btn sm" data-act="lvWeek" data-d="${esc(addDays(w, -7))}" aria-label="Previous week">‹ Previous</button><button class="btn sm" data-act="lvWeek" data-d="${esc(cur)}" ${w === cur ? "disabled" : ""}>This week</button><button class="btn sm" data-act="lvWeek" data-d="${esc(addDays(w, 7))}" aria-label="Next week" ${w >= cur ? "disabled" : ""}>Next ›</button></div></div>
+    ${ts.length ? `<div class="tw" style="margin-top:12px"><table class="t lvb"><thead><tr><th scope="col">Therapist</th>${days.map(d => `<th scope="col" class="${d === now ? "today" : ""}">${esc(dayName(d))} ${esc(niceS(d))}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></div>
+    <p class="hint">🌴 leave · 🤝 compensating for a colleague · ✓ checked in. The phones send these with the weekly PDF; leave you note here shows straight away.</p>` : '<p class="muted">Add your therapist list in Settings to see the week.</p>'}
+  </section>
+  <section class="card"><div class="row between"><h2>Checks for this week</h2>${open.length ? `<span class="chip a">${open.length} to check</span>` : `<span class="chip g">All clear</span>`}</div>
+    ${checks.length ? `<ul class="chks">${open.map(chkHTML).join("")}</ul>${shut.length ? `<details class="rcd"><summary>Checked and clear (${shut.length})</summary><ul class="chks">${shut.map(chkHTML).join("")}</ul></details>` : ""}` : `<p class="muted">No leave or compensation this week.</p>`}
+  </section>
+  <section class="card"><div class="row between"><h2>Leave in ${esc(monthName(m))}</h2><a href="#logs" data-act="logTab" data-t="cover">Full log →</a></div>
+    ${reg.length ? `<div class="tw" style="margin-top:10px"><table class="t"><thead><tr><th scope="col">Date</th><th scope="col">Therapist</th><th scope="col">Leave</th><th scope="col">Compensated by</th><th scope="col">Note</th><th scope="col">Recorded</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>${reg.map(l => `<tr><td>${esc(dayName(l.date))} ${esc(nice(l.date))}</td><td>${esc(l.name)}</td><td>${l.kind === "half" ? "Half day" : "Full day"}</td><td>${esc(l.by || "—")}</td><td>${esc(l.note || "")}</td><td>${l.src === "phone" ? "Phone" : l.src === "both" ? "Phone and you" : "You, here"}</td><td>${l.src !== "phone" ? `<button class="btn sm ghost" data-act="delNote" data-k="${esc(l.date + "_" + l.slug)}">Remove note</button>` : ""}</td></tr>`).join("")}</tbody></table></div>` : '<p class="muted">No leave this month.</p>'}
+  </section>`;
+}
+
 const PNAMES = { improve: "Improvement", punctual: "Punctuality", regular: "Regular records", therapy: "Therapy time", patients: "Patients", learn: "Learning" };
 
 /* ---------- make reports ---------- */
@@ -661,7 +1030,7 @@ function candidates() {
   if (t === "clinic") return { m, from, to, items: clinicList().map(c => ({ id: c, label: short(c), sub: c, on: pats().some(p => p.clinic === c && sessOf(p.id).some(s => s.date >= mf && s.date <= mt)) })) };
   const [a, b] = t === "monthly" ? [mf, mt] : [from, to];
   const list = pats().filter(p => (!UI.rClinic || p.clinic === UI.rClinic) && (!UI.rTher || therapistsOf(p).some(x => slug(x) === UI.rTher)) && (t === "discharge" ? true : sessOf(p.id).some(s => s.date >= a && s.date <= b)));
-  return { m, from, to, items: list.map(p => ({ id: p.id, label: p.name || "Unnamed", sub: `${fieldName(p.field)} · ${short(p.clinic)} · ${therapistsOf(p).join(", ")}`, on: t !== "discharge" })) };
+  return { m, from, to, items: list.map(p => ({ id: p.id, label: dn(p), sub: `${pSub(p) ? pSub(p) + " · " : ""}${fieldName(p.field)} · ${short(p.clinic)} · ${therapistsOf(p).join(", ")}`, on: t !== "discharge" })) };
 }
 function vReports() {
   VIEW.refresh = () => { const b = $("#rbody"); if (b) b.innerHTML = reportBody(); };
@@ -695,22 +1064,16 @@ function letterhead(clinic) {
   const c = clinicInfo(clinic);
   return `<header class="lh">${LOGO[clinic] ? `<img class="cl" src="${LOGO[clinic]}" alt="${esc(short(clinic))}">` : ""}<div class="lht"><b>${esc(short(clinic) || "MotionPlus Physio")}</b><small>${esc([c.address || clinic, c.phone].filter(Boolean).join(" · "))}</small></div><div class="mp"><img src="../logo.jpg" alt="MotionPlus Physio"><span>by MotionPlus Physio</span></div></header>`;
 }
-const dtitle = (t, sub) => `<div class="dtitle"><h1>${esc(t)}</h1><span>${sub}</span></div>`;
-const foot = () => `<footer class="dfoot"><span>MotionPlus Physio · Confidential patient record</span><span>Made ${esc(nice(today()))}</span></footer>`;
+const dtitle = (t, sub) => `<div class="band"><div><span class="cap">MotionPlus Physio</span><h1>${esc(t)}</h1></div><div class="bm"><span>${sub}</span></div></div>`;
+const foot = (ref = "") => `<footer class="dfoot"><span>MotionPlus Physio · Confidential patient record${ref ? " · " + esc(ref) : ""}</span><span>Made ${esc(nice(today()))}</span></footer>`;
 const sigs = (left, right = `${admin().name}${admin().title ? ", " + admin().title : ""}`) => `<div class="sig"><div><b>${esc(left || "")}</b>Therapist signature</div><div><b>${esc(right)}</b>Clinical lead / admin signature</div></div>`;
-const pinfo = (p, extra = []) => `<div class="pi">${[["Patient", p.name], ["Case number", p.caseId], ["Age / sex", [p.age && p.age + " years", p.sex].filter(Boolean).join(" · ")], ["Therapy", fieldName(p.field)], ["Clinic", short(p.clinic)], ["Therapist", therapistsOf(p).join(", ")], ["Diagnosis", p.diagnosis], ...extra].map(([k, v]) => `<div><b>${esc(k)}</b><span>${esc(v || "—")}</span></div>`).join("")}</div>`;
 const badge = o => `<span class="badge ${o === "Improving" ? "g" : o === "Needs attention" ? "r" : o === "Stable" ? "a" : ""}">${esc(o)}</span>`;
 function autoSummary(p, s, period) {
-  const nm = (p.name || "The patient").split(" ")[0];
+  const nm = firstName(p);
   let t = `${nm} attended ${s.present.length}${s.planned ? ` of ${s.planned} planned` : ""} sessions ${period}${s.attPct !== null ? ` (${s.attPct}% attendance)` : ""}, ${s.minutes} minutes of therapy in total.`;
   if (s.change !== null) t += Math.abs(s.change) < 3 ? " Outcome scores stayed about the same." : s.change > 0 ? ` Outcome scores improved by about ${Math.round(s.change)} points out of 100.` : ` Outcome scores dropped by about ${Math.round(-s.change)} points out of 100.`;
   if (s.painChange !== null) t += s.painChange < 0 ? ` Pain came down from ${s.pain[0].v} to ${s.pain[s.pain.length - 1].v} out of 10.` : s.painChange > 0 ? ` Pain went up from ${s.pain[0].v} to ${s.pain[s.pain.length - 1].v} out of 10.` : "";
   return t;
-}
-function measTable(meas, a, b, la, lb) {
-  const rows = meas.filter(m => m[a] || m[b]);
-  if (!rows.length) return '<p class="muted">No outcome scores recorded.</p>';
-  return `<table class="dt"><thead><tr><th>Measure</th><th>${esc(la)}</th><th>${esc(lb)}</th><th class="n">Change</th></tr></thead><tbody>${rows.map(m => { const d = m[a] && m[b] && m[a] !== m[b] ? m[b].v - m[a].v : null; return `<tr><td>${esc(m.n)}</td><td>${esc(label(m.sc, m[a]?.raw))}</td><td>${esc(label(m.sc, m[b]?.raw))}</td><td class="n ${changeCls(d)}">${changeTxt(d)}</td></tr>`; }).join("")}</tbody></table>`;
 }
 function trimWeeks(weekly) { let a = 0, b = weekly.length - 1; while (a <= b && !weekly[a].n) a++; while (b >= a && !weekly[b].n) b--; return weekly.slice(a, b + 1); }
 function weekChart(s0) {
@@ -721,51 +1084,116 @@ function weekChart(s0) {
   return lineChart(series, s.weekly.map(w => niceS(w.w)), { h: 150, title: "Progress by week" });
 }
 const cvLine = ss => { const cs = ss.filter(x => x.cover); return cs.length ? `<p class="cvl">${plural(cs.length, "session")} ${cs.length === 1 ? "was" : "were"} given by ${esc([...new Set(cs.map(x => x.therapist))].join(", "))} while compensating for ${esc([...new Set(cs.map(x => x.cover))].join(", "))}.</p>` : ""; };
-function docProgress(id, from, to, title, periodTxt, phrase) {
-  const s = stats(id, from, to), p = s.p, last = s.notes[s.notes.length - 1] || {};
+/* ---------- premium patient reports ---------- */
+const rid = (...a) => { let h = 2166136261; for (const ch of a.join("|")) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); } return "MP-" + (h >>> 0).toString(36).toUpperCase().padStart(7, "0").slice(-7); };
+const fmtH = m => m >= 60 ? `${round(m / 60, 1)}<small>h</small>` : `${m}<small>min</small>`;
+const kpi = (k, v, sub = "") => `<div><span>${esc(k)}</span><b>${v}</b>${sub ? `<small>${sub}</small>` : ""}</div>`;
+/* name on top (typed here, or a line to write it by hand), the code below */
+function idBlock(p, extra = []) {
+  const real = realOf(p), code = codeOf(p);
+  const nameH = real ? `<b class="pn">${esc(real)}</b>` : isCode(p.name) ? `<b class="pn wl ed" contenteditable="true" spellcheck="false" data-k="pname" role="textbox" aria-label="Patient name, write it by hand or type it here"></b>` : `<b class="pn">${esc(p.name || "")}</b>`;
+  const f = [["Age / sex", [p.age && p.age + " years", p.sex].filter(Boolean).join(" · ")], ["Therapy", fieldName(p.field)], ["Therapist", therapistsOf(p).join(", ")], ["Clinic", short(p.clinic)], ["Case number", p.caseId], ["Referred by", p.selfRef ? "Self-referred" : p.refDoc], ...extra, ["Diagnosis", p.diagnosis]].filter(([, v]) => has(v));
+  return `<section class="idb"><div class="idn"><span class="cap">Patient name</span>${nameH}${code ? `<span class="pc">Patient code <b>${esc(code)}</b></span>` : ""}</div><dl class="idf">${f.map(([k, v]) => `<div${k === "Diagnosis" ? ' class="w"' : ""}><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl></section>`;
+}
+function heroOutcome(nowV, startV, change, overall, la, lb) {
+  if (nowV === null || nowV === undefined) return `<div class="hero none"><span class="cap">Outcome score</span><b class="hv">—</b><small>No outcome scores in this period</small>${badge(overall)}</div>`;
+  return `<div class="hero"><span class="cap">Outcome score, ${esc(lb.toLowerCase())}</span><div class="hn"><b class="hv">${Math.round(nowV)}</b><span>/ 100</span></div>
+    ${change !== null && change !== undefined ? `<span class="hd ${changeCls(change)}">${changeTxt(change)} since ${esc(la.toLowerCase())}</span>` : ""}
+    <div class="meter2" role="img" aria-label="Outcome score ${Math.round(nowV)} out of 100${startV !== null && startV !== undefined ? `, ${la} ${Math.round(startV)}` : ""}"><i class="mf" style="width:${clamp(nowV)}%"></i>${startV !== null && startV !== undefined ? `<i class="mt" style="left:${clamp(startV)}%"></i>` : ""}</div>
+    <div class="ml2"><span>${startV !== null && startV !== undefined ? `${esc(la)} ${Math.round(startV)}` : ""}</span><span>${esc(lb)} ${Math.round(nowV)}</span></div>${badge(overall)}</div>`;
+}
+/* one row per outcome measure: bar = now, tick = start */
+function measList(meas, a, b, la, lb) {
+  const rows = meas.filter(m => m[a] || m[b]);
+  if (!rows.length) return '<p class="mute">No outcome scores recorded in this period.</p>';
+  return `<div class="mlist">${rows.map(m => { const s = m[a], e = m[b] || m[a], d = s && e && s !== e ? e.v - s.v : null;
+    return `<div class="mrow"><div class="mn"><b>${esc(m.n)}</b>${m.goal ? `<small>Goal: ${esc(m.goal)}</small>` : `<small>${esc(SC()[m.sc]?.name || "")}</small>`}</div>
+    <div class="mtr"><span class="trk">${e?.v !== null && e?.v !== undefined ? `<i class="fill" style="width:${clamp(e.v)}%"></i>` : ""}${d !== null && s?.v !== null ? `<i class="st" style="left:${clamp(s.v)}%"></i>` : ""}</span>
+    <span class="mlab"><span>${esc(la)}: ${esc(label(m.sc, s?.raw))}</span><span>${esc(lb)}: <b>${esc(label(m.sc, e?.raw))}</b></span></span></div>
+    <div class="md ${changeCls(d)}">${changeTxt(d)}</div></div>`; }).join("")}</div>`;
+}
+/* static chart for print: one series, solid hairline grid, 2px line, ringed dots, end label in ink */
+function sChart(vals, labels, { max = 100, c = "b" } = {}) {
+  const W = 320, H = 118, L = 24, R = 22, T = 10, B = 18, iw = W - L - R, ih = H - T - B, n = vals.length;
+  const x = i => L + (n <= 1 ? iw / 2 : i * iw / (n - 1)), y = v => T + ih - Math.max(0, Math.min(max, v)) / max * ih, every = Math.ceil(n / 6);
+  let g = "", d = "", pen = false;
+  [0, max / 2, max].forEach(v => { g += `<line class="gl" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text x="${L - 4}" y="${y(v) + 3}" text-anchor="end">${round(v)}</text>`; });
+  labels.forEach((l, i) => { if (i === n - 1 || (i % every === 0 && n - 1 - i > every / 2)) g += `<text x="${x(i).toFixed(1)}" y="${H - 5}" text-anchor="middle">${esc(l)}</text>`; });
+  vals.forEach((v, i) => { if (v === null || v === undefined) { pen = false; return; } d += `${pen ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`; pen = true; });
+  g += `<line class="ax" x1="${L}" x2="${W - R}" y1="${T + ih}" y2="${T + ih}"/><path class="ln" d="${d}"/>`;
+  vals.forEach((v, i) => { if (v !== null && v !== undefined) g += `<circle class="dot" cx="${x(i).toFixed(1)}" cy="${y(v).toFixed(1)}" r="3.5"/>`; });
+  const li = vals.map((v, i) => v === null || v === undefined ? -1 : i).filter(i => i >= 0).pop();
+  if (li !== undefined) g += `<text class="vl" x="${(x(li) + 6).toFixed(1)}" y="${(y(vals[li]) + 3).toFixed(1)}">${round(vals[li], max <= 10 ? 1 : 0)}</text>`;
+  return `<svg class="sc ${c}" viewBox="0 0 ${W} ${H}" role="img" aria-hidden="true">${g}</svg>`;
+}
+/* attendance calendar for the last weeks of the period (Mon–Sat) */
+function attCal(ss, from, to) {
+  const start = [from, addDays(monday(to), -35)].sort().pop(), by = {};
+  ss.forEach(s => { by[s.date] = s.attendance === "Present" || by[s.date] === "Present" ? "Present" : s.attendance; });
+  let rows = "";
+  for (let w = monday(start); w <= to; w = addDays(w, 7)) rows += `<tr><th scope="row">${esc(niceS(w))}</th>${[0, 1, 2, 3, 4, 5].map(i => { const d = addDays(w, i), a = by[d], out = d < from || d > to;
+    return `<td class="${out ? "x" : a === "Present" ? "p" : a === "Absent" ? "ab" : a === "Cancelled" ? "cn" : ""}">${out ? "" : `<span>${parse(d).getDate()}</span>${a === "Present" ? "<i>✓</i>" : a === "Absent" ? "<i>✕</i>" : a === "Cancelled" ? "<i>–</i>" : ""}`}</td>`; }).join("")}</tr>`;
+  return `<table class="cal"><thead><tr><th><span class="sr">Week of</span></th>${["Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map(d => `<th>${d}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table><p class="cal-k"><span class="p"><i>✓</i> Came</span><span class="ab"><i>✕</i> Absent</span><span class="cn"><i>–</i> Cancelled</span></p>`;
+}
+function goalsBlock(p, s, mode) {
   const goals = [1, 2, 3].map(i => [p["goal" + i], s.meas.find(m => m.k === "g" + i)]).filter(x => x[0]);
-  return `<article class="doc" data-type="progress" data-ref="${esc(id)}">${letterhead(p.clinic)}
-  ${dtitle(title, `${esc(periodTxt)}<br>Report date ${esc(nice(today()))}`)}
-  ${pinfo(p, [["Started", nice(p.startDate || sessOf(id)[0]?.date)], ["Period", `${nice(from)} – ${nice(to)}`]])}
-  <div class="banner">${badge(s.overall)}${ed("summary", autoSummary(p, s, phrase || "in " + periodTxt))}</div>
-  <div class="kp"><div><span>Sessions attended</span><b>${s.present.length}${s.planned ? " / " + s.planned : ""}</b></div><div><span>Attendance</span><b>${s.attPct === null ? "—" : s.attPct + "%"}</b></div><div><span>Therapy minutes</span><b>${s.minutes}</b></div><div><span>Outcome change</span><b>${changeTxt(s.change)}</b></div></div>
+  if (!goals.length) return "";
+  return `<h2>Goals</h2><div class="goals">${goals.map(([g, m], i) => { const e = mode === "discharge" ? m?.lastEver : m?.last || m?.lastEver, v = e?.v ?? null;
+    return `<div class="goal"><div class="gt"><span class="gnum">${i + 1}</span><b>${esc(g)}</b></div><div class="gm"><span class="trk">${v !== null ? `<i class="fill" style="width:${clamp(v)}%"></i>` : ""}</span><small>${e ? "Latest: " + esc(label(m.sc, e.raw)) : "No score recorded for this goal yet"}</small></div>${mode === "discharge" ? `<div class="gs">${ed("goal" + i, !e ? "—" : v >= 75 ? "Achieved" : v >= 40 ? "Partly achieved" : "Not yet")}</div>` : ""}</div>`; }).join("")}</div>`;
+}
+const chips = acts => acts.length ? `<div class="tchips">${acts.slice(0, 12).map(([a, n]) => `<span>${esc(a)}<b>${n}</b></span>`).join("")}</div>` : '<p class="mute">No activities recorded.</p>';
+const hepTable = (ex, full) => ex.length ? (full ? `<table class="dt"><thead><tr><th>Exercise</th><th>Sets</th><th>Reps</th><th>Hold</th><th>How often</th></tr></thead><tbody>${ex.map(x => `<tr><td>${esc(x.name)}</td><td>${esc(x.sets || "")}</td><td>${esc(x.reps || "")}</td><td>${esc(x.hold ? x.hold + " s" : "")}</td><td>${esc(x.freq || "")}</td></tr>`).join("")}</tbody></table>`
+  : `<table class="dt"><thead><tr><th>Exercise</th><th>Dose</th></tr></thead><tbody>${ex.map(x => `<tr><td>${esc(x.name)}</td><td>${esc([x.sets && x.sets + " sets", x.reps && x.reps + " reps", x.hold && x.hold + " s hold", x.freq].filter(Boolean).join(" · ") || "—")}</td></tr>`).join("")}</tbody></table>`) : '<p class="mute">None recorded.</p>';
+const notesBlock = notes => notes.length ? `<h2>Therapist's weekly notes</h2><div class="tl">${notes.map(w => `<div class="tli"><b>${esc(weekLabel(w._mon))}</b><p>${esc(w.functional || w.overall || "—")}</p>${w.barriers ? `<p class="bars"><span>Barriers:</span> ${esc(w.barriers)}</p>` : ""}</div>`).join("")}</div>` : "";
+const trendCharts = s => {
+  const wks = trimWeeks(s.weekly), painW = wks.map(w => { const v = s.pain.filter(x => x.d >= w.w && x.d <= addDays(w.w, 6)).map(x => x.v); return v.length ? avg(v) : null; });
+  const a = wks.some(w => w.v !== null), b = painW.some(v => v !== null);
+  return a || b ? `<div class="charts">${a ? `<figure><figcaption>Outcome score by week <small>0–100, higher is better</small></figcaption>${sChart(wks.map(w => w.v), wks.map(w => niceS(w.w)))}</figure>` : ""}${b ? `<figure><figcaption>Pain by week <small>0–10, lower is better</small></figcaption>${sChart(painW, wks.map(w => niceS(w.w)), { max: 10, c: "o" })}</figure>` : ""}</div>` : "";
+};
+const band = (cap, title, ref, cls = "") => `<div class="band ${cls}"><div><span class="cap">${esc(cap)}</span><h1>${esc(title)}</h1></div><div class="bm"><span>Report date <b>${esc(nice(today()))}</b></span>${ref ? `<span>Report ID <b>${esc(ref)}</b></span>` : ""}</div></div>`;
+function docProgress(id, from, to, title, periodTxt, phrase) {
+  const s = stats(id, from, to), p = s.p, last = s.notes[s.notes.length - 1] || {}, ref = rid(title, id, from, to);
+  const nowV = s.daily.length ? s.daily[s.daily.length - 1].v : null, startV = s.daily.length > 1 ? s.daily[0].v : null;
+  const painNow = s.pain.length ? s.pain[s.pain.length - 1].v : null, monthly = /^Monthly/.test(title), goals = goalsBlock(p, s, "progress");
+  return `<article class="doc prem" data-type="progress" data-ref="${esc(id)}">${letterhead(p.clinic)}
+  ${band(title, periodTxt, ref)}
+  <div class="top2">${idBlock(p, [["In care since", nice(p.startDate || sessOf(id)[0]?.date)]])}${heroOutcome(nowV, startV, s.change, s.overall, "Start of period", "Now")}</div>
+  <div class="sumb">${ed("summary", autoSummary(p, s, phrase || "in " + periodTxt))}</div>
+  <div class="kpi">${kpi("Sessions attended", `${s.present.length}${s.planned ? `<small>of ${s.planned}</small>` : ""}`)}${kpi("Attendance", s.attPct === null ? "—" : s.attPct + "%")}${kpi("Therapy time", fmtH(s.minutes))}${kpi("Pain now", painNow === null ? "—" : `${painNow}<small>/ 10</small>`, s.painChange ? `${s.painChange < 0 ? "Down" : "Up"} ${Math.abs(s.painChange)} in this period` : "")}${kpi("Outcome change", changeTxt(s.change))}</div>
   ${cvLine(s.present)}
-  <h2>Outcome measures</h2>${measTable(s.meas, "first", "last", "Start of period", "End of period")}
-  ${weekChart(s)}
-  ${goals.length ? `<h2>Goals</h2><table class="dt"><thead><tr><th>Goal</th><th>Latest progress</th></tr></thead><tbody>${goals.map(([g, m]) => `<tr><td>${esc(g)}</td><td>${m?.last ? esc(label(m.sc, m.last.raw)) : "—"}</td></tr>`).join("")}</tbody></table>` : ""}
-  <div class="two"><div><h2>Therapy given</h2>${s.acts.length ? `<ul>${s.acts.slice(0, 8).map(([a, n]) => `<li>${esc(a)} <span style="color:#667">(${n})</span></li>`).join("")}</ul>` : '<p style="color:#667">No activities recorded.</p>'}</div>
-  <div><h2>Home exercises</h2>${s.ex.length ? `<table class="dt"><thead><tr><th>Exercise</th><th>Dose</th></tr></thead><tbody>${s.ex.map(x => `<tr><td>${esc(x.name)}</td><td>${esc([x.sets && x.sets + " sets", x.reps && x.reps + " reps", x.hold && x.hold + " s hold", x.freq].filter(Boolean).join(" · ") || "—")}</td></tr>`).join("")}</tbody></table>` : '<p style="color:#667">None recorded.</p>'}</div></div>
-  ${s.notes.length ? `<h2>Therapist's weekly notes</h2><table class="dt"><thead><tr><th style="width:20%">Week</th><th>Functional improvements</th><th>Barriers</th></tr></thead><tbody>${s.notes.map(w => `<tr><td>${esc(weekLabel(w._mon))}</td><td>${esc(w.functional || w.overall || "—")}</td><td>${esc(w.barriers || "—")}</td></tr>`).join("")}</tbody></table>` : ""}
-  <h2>Plan for next month</h2>${ed("plan", last.next || "Continue the current programme and review goals.")}
-  <h2>Message for family / patient</h2>${ed("message", last.comments || "Please continue the home exercises every day and attend all sessions.")}
-  ${sigs(therapistsOf(p).join(", "))}${foot()}</article>`;
+  <h2>Progress at a glance</h2>${measList(s.meas, "first", "last", "Start", "Now")}
+  ${trendCharts(s)}
+  <div class="two"><div><h2>Attendance</h2>${attCal(s.ss, from, to)}</div><div>${goals || `<h2>Therapy given</h2>${chips(s.acts)}`}</div></div>
+  <div class="two">${goals ? `<div><h2>Therapy given</h2>${chips(s.acts)}</div>` : ""}<div><h2>Home exercises</h2>${hepTable(s.ex, false)}</div></div>
+  ${notesBlock(s.notes)}
+  <div class="two"><div><h2>${monthly ? "Plan for next month" : "Plan from here"}</h2>${ed("plan", last.next || "Continue the current programme and review goals.")}</div><div><h2>Message for family / patient</h2>${ed("message", last.comments || "Please continue the home exercises every day and attend all sessions.")}</div></div>
+  ${sigs(therapistsOf(p).join(", "))}${foot(ref)}</article>`;
 }
 function docDischarge(id) {
   const all = sessOf(id), p = P(id), first = all[0]?.date || p.startDate || today(), last = all.filter(s => s.attendance === "Present").pop()?.date || today();
-  const s = stats(id, first, last), lastWk = s.notes[s.notes.length - 1] || {};
-  const weeks = Math.max(1, Math.ceil(((parse(last) - parse(first)) / 864e5 + 1) / 7));
-  const goals = [1, 2, 3].map(i => [p["goal" + i], s.meas.find(m => m.k === "g" + i)]).filter(x => x[0]);
-  const dd = p.dischargeDate || last;
-  return `<article class="doc" data-type="discharge" data-ref="${esc(id)}">${letterhead(p.clinic)}
-  ${dtitle("Discharge Summary", `Report date ${esc(nice(today()))}`)}
-  ${pinfo(p, [["Admitted", nice(p.startDate || first)], ["Discharged", nice(dd)], ["Sessions attended", String(s.present.length)], ["Therapy time", `${round(s.minutes / 60, 1)} hours over ${plural(weeks, "week")}`]])}
-  <h2>Reason for discharge</h2>${ed("reason", "Goals achieved; continuing with a home programme.")}
-  <h2>Condition at discharge</h2>${ed("condition", [lastWk.overall, lastWk.functional].filter(Boolean).join(" ") || autoSummary(p, s, "during treatment"))}
+  const s = stats(id, first, last), lastWk = s.notes[s.notes.length - 1] || {}, dd = p.dischargeDate || last, ref = rid("Discharge Summary", id, first, dd);
+  const weeks = Math.max(1, Math.ceil(((parse(last) - parse(first)) / 864e5 + 1) / 7)), sc = s.meas.filter(m => m.sc !== "mas");
+  const admV = avg(sc.filter(m => m.base).map(m => m.base.v)), disV = avg(sc.filter(m => m.lastEver).map(m => m.lastEver.v)), ch = admV !== null && disV !== null ? disV - admV : null;
+  return `<article class="doc prem" data-type="discharge" data-ref="${esc(id)}">${letterhead(p.clinic)}
+  ${band("Discharge Summary", `${nice(p.startDate || first)} – ${nice(dd)}`, ref, "dis")}
+  <div class="top2">${idBlock(p, [["Admitted", nice(p.startDate || first)], ["Discharged", nice(dd)]])}${heroOutcome(disV, admV, ch, s.overall, "Admission", "At discharge")}</div>
+  <div class="kpi">${kpi("Sessions attended", String(s.present.length))}${kpi("Weeks of care", String(weeks))}${kpi("Therapy time", fmtH(s.minutes))}${kpi("Attendance", s.attPct === null ? "—" : s.attPct + "%")}${kpi("Outcome change", changeTxt(ch))}</div>
+  <div class="two"><div><h2>Reason for discharge</h2>${ed("reason", "Goals achieved; continuing with a home programme.")}</div><div><h2>Condition at discharge</h2>${ed("condition", [lastWk.overall, lastWk.functional].filter(Boolean).join(" ") || autoSummary(p, s, "during treatment"))}</div></div>
   ${cvLine(s.present)}
-  <h2>Outcome: admission and discharge</h2>${measTable(s.meas, "base", "lastEver", "On admission", "At discharge")}
-  ${weekChart(s)}
-  ${goals.length ? `<h2>Goals</h2><table class="dt"><thead><tr><th>Goal</th><th>At discharge</th><th>Achieved?</th></tr></thead><tbody>${goals.map(([g, m], i) => `<tr><td>${esc(g)}</td><td>${m?.lastEver ? esc(label(m.sc, m.lastEver.raw)) : "—"}</td><td>${ed("goal" + i, !m?.lastEver ? "—" : m.lastEver.v >= 75 ? "Achieved" : m.lastEver.v >= 40 ? "Partly achieved" : "Not yet")}</td></tr>`).join("")}</tbody></table>` : ""}
-  <h2>Treatment provided</h2><p>${esc(fieldName(p.field))}: ${esc(s.acts.slice(0, 10).map(([a]) => a).join(", ") || "as per plan")}.</p>
-  <h2>Home exercise programme</h2>${s.ex.length ? `<table class="dt"><thead><tr><th>Exercise</th><th>Sets</th><th>Reps</th><th>Hold</th><th>How often</th></tr></thead><tbody>${s.ex.map(x => `<tr><td>${esc(x.name)}</td><td>${esc(x.sets || "")}</td><td>${esc(x.reps || "")}</td><td>${esc(x.hold ? x.hold + " s" : "")}</td><td>${esc(x.freq || "")}</td></tr>`).join("")}</tbody></table>` : ""}${ed("hep", s.ex.length ? "Do these exercises once or twice a day. Stop and call us if pain increases." : "Home exercises as taught by the therapist.")}
+  <h2>Outcome: admission and discharge</h2>${measList(s.meas, "base", "lastEver", "Admission", "Discharge")}
+  ${trendCharts(s)}
+  ${goalsBlock(p, s, "discharge")}
+  <h2>Treatment provided</h2><p class="tp">${esc(fieldName(p.field))}</p>${chips(s.acts)}
+  <h2>Home exercise programme</h2>${s.ex.length ? hepTable(s.ex, true) : ""}${ed("hep", s.ex.length ? "Do these exercises once or twice a day. Stop and call us if pain increases." : "Home exercises as taught by the therapist.")}
   <h2>Advice and follow-up</h2>${ed("advice", "Review in 4 weeks, or sooner if any problem returns. Call the clinic to book.")}
-  ${sigs(therapistsOf(p).join(", "))}${foot()}</article>`;
+  ${sigs(therapistsOf(p).join(", "))}${foot(ref)}</article>`;
 }
 function docAttendance(id, from, to) {
   const s = stats(id, from, to), p = s.p;
   return `<article class="doc" data-type="attendance" data-ref="${esc(id)}">${letterhead(p.clinic)}
   ${dtitle("Attendance Summary", `${esc(nice(from))} – ${esc(nice(to))}`)}
-  ${pinfo(p)}
-  <div class="stmt">${ed("stmt", `This is to confirm that ${p.name} attended ${plural(s.present.length, "therapy session")} (${s.minutes} minutes in total) at ${short(p.clinic)} between ${nice(from)} and ${nice(to)}.`)}</div>
+  ${idBlock(p)}
+  <div class="stmt">${ed("stmt", `This is to confirm that ${realOf(p) || (isCode(p.name) ? "the patient named above" : p.name)} attended ${plural(s.present.length, "therapy session")} (${s.minutes} minutes in total) at ${short(p.clinic)} between ${nice(from)} and ${nice(to)}.`)}</div>
   <h2>Sessions</h2><table class="dt"><thead><tr><th class="n">#</th><th>Date</th><th>Day</th><th>Attendance</th><th class="n">Minutes</th><th>Therapist</th></tr></thead><tbody>${s.ss.map((x, i) => `<tr><td class="n">${i + 1}</td><td>${esc(nice(x.date))}</td><td>${esc(dayName(x.date))}</td><td>${esc(x.attendance)}</td><td class="n">${x.attendance === "Present" ? esc(x.duration || "") : ""}</td><td>${esc(x.therapist || "")}${x.cover ? " (compensating)" : ""}</td></tr>`).join("") || '<tr><td colspan="6">No sessions in this period.</td></tr>'}</tbody></table>
   <p style="margin-top:8px"><b>Total:</b> ${s.present.length} present · ${s.absent.length} absent · ${s.cancelled.length} cancelled</p>
   ${sigs(therapistsOf(p).join(", "))}${foot()}</article>`;
@@ -779,7 +1207,7 @@ function docTherapist(sl, m) {
   <div class="kp"><div><span>Therapy minutes</span><b>${s.minutes}</b></div><div><span>Hours in clinic</span><b>${round(s.hours, 1) || 0}</b></div><div><span>Avg weekly points</span><b>${s.avgPts === null ? "—" : Math.round(s.avgPts)}</b></div><div><span>Absent / cancelled</span><b>${s.ses.filter(x => x.attendance !== "Present").length}</b></div></div>
   <h2>Attendance log</h2><table class="dt"><thead><tr><th>Date</th><th>Clinic</th><th>Check-in</th><th>Check-out</th><th class="n">Hours</th></tr></thead><tbody>${s.attAll.map(a => `<tr><td>${esc(dayName(a.date))} ${esc(nice(a.date))}</td><td>${esc(short(a.clinic))}</td><td>${a.leave === "full" ? "Leave" + (a.coverBy ? " (compensated by " + esc(a.coverBy) + ")" : "") : esc(a.in || hm(a.inAt) || "—") + (a.leave ? " · half-day leave" : "")}</td><td>${esc(a.out || hm(a.outAt) || "—")}</td><td class="n">${a.inAt && a.outAt ? round((new Date(a.outAt) - new Date(a.inAt)) / 36e5, 1) : "—"}</td></tr>`).join("") || '<tr><td colspan="5">No check-ins.</td></tr>'}</tbody></table>
   ${leaveCover(s, "doc")}
-  <h2>Patients</h2><table class="dt"><thead><tr><th>Patient</th><th>Therapy</th><th class="n">Sessions</th><th class="n">Minutes</th><th>Trend</th></tr></thead><tbody>${s.pids.map(id => { const p = P(id) || {}, ps = s.present.filter(x => x.patientId === id); return `<tr><td>${esc(p.name || "Unnamed")}</td><td>${esc(fieldName(p.field))}</td><td class="n">${ps.length}</td><td class="n">${ps.reduce((a, x) => a + (Number(x.duration) || 0), 0)}</td><td>${esc(stats(id, from, to).overall)}</td></tr>`; }).join("") || '<tr><td colspan="5">No sessions.</td></tr>'}</tbody></table>
+  <h2>Patients</h2><table class="dt"><thead><tr><th>Patient</th><th>Therapy</th><th class="n">Sessions</th><th class="n">Minutes</th><th>Trend</th></tr></thead><tbody>${s.pids.map(id => { const p = P(id) || {}, ps = s.present.filter(x => x.patientId === id); return `<tr><td>${esc(dn(p))}</td><td>${esc(fieldName(p.field))}</td><td class="n">${ps.length}</td><td class="n">${ps.reduce((a, x) => a + (Number(x.duration) || 0), 0)}</td><td>${esc(stats(id, from, to).overall)}</td></tr>`; }).join("") || '<tr><td colspan="5">No sessions.</td></tr>'}</tbody></table>
   ${s.pts.length ? `<h2>Weekly points</h2><table class="dt"><thead><tr><th>Week</th><th class="n">Total</th>${Object.values(PNAMES).map(n => `<th class="n">${esc(n)}</th>`).join("")}</tr></thead><tbody>${s.pts.map(x => `<tr><td>${esc(weekLabel(x.week))}</td><td class="n"><b>${Math.round(x.total)}</b></td>${Object.keys(PNAMES).map(k => `<td class="n">${x.pillars?.[k] ?? "—"}</td>`).join("")}</tr>`).join("")}</tbody></table>` : ""}
   <div class="two"><div><h2>Strengths</h2>${ed("strengths", "Regular records and good patient progress.")}</div><div><h2>To improve</h2>${ed("improve", "Check in on time every day.")}</div></div>
   <h2>Goals for next month</h2>${ed("goals", "Keep weekly reports on time; add one standardised assessment per patient.")}
@@ -796,7 +1224,7 @@ function docClinic(c, m) {
   <div class="kp"><div><span>Patients seen</span><b>${rows.length}</b></div><div><span>New patients</span><b>${newP}</b></div><div><span>Discharged</span><b>${dis}</b></div><div><span>Attendance</span><b>${marked ? Math.round(sessions / marked * 100) + "%" : "—"}</b></div></div>
   <div class="kp"><div><span>Sessions</span><b>${sessions}</b></div><div><span>Therapy hours</span><b>${round(minutes / 60, 1)}</b></div><div><span>Therapists</span><b>${Object.keys(ther).length}</b></div><div><span>Improving</span><b>${rows.filter(r => r.s.overall === "Improving").length}</b></div></div>
   <h2>By therapist</h2><table class="dt"><thead><tr><th>Therapist</th><th class="n">Patients</th><th class="n">Sessions</th><th class="n">Minutes</th></tr></thead><tbody>${Object.entries(ther).map(([k, o]) => `<tr><td>${esc(k)}</td><td class="n">${o.p.size}</td><td class="n">${o.n}</td><td class="n">${o.m}</td></tr>`).join("") || '<tr><td colspan="4">No sessions.</td></tr>'}</tbody></table>
-  <h2>Patients</h2><table class="dt"><thead><tr><th>Patient</th><th>Therapy</th><th>Therapist</th><th class="n">Sessions</th><th class="n">Attendance</th><th>Trend</th></tr></thead><tbody>${rows.map(({ p, s }) => `<tr><td>${esc(p.name || "Unnamed")}</td><td>${esc(fieldName(p.field))}</td><td>${esc(therapistsOf(p).join(", "))}</td><td class="n">${s.present.length}</td><td class="n">${s.attPct === null ? "—" : s.attPct + "%"}</td><td>${esc(s.overall)}</td></tr>`).join("") || '<tr><td colspan="6">No patients this month.</td></tr>'}</tbody></table>
+  <h2>Patients</h2><table class="dt"><thead><tr><th>Patient</th><th>Therapy</th><th>Therapist</th><th class="n">Sessions</th><th class="n">Attendance</th><th>Trend</th></tr></thead><tbody>${rows.map(({ p, s }) => `<tr><td>${esc(dn(p))}</td><td>${esc(fieldName(p.field))}</td><td>${esc(therapistsOf(p).join(", "))}</td><td class="n">${s.present.length}</td><td class="n">${s.attPct === null ? "—" : s.attPct + "%"}</td><td>${esc(s.overall)}</td></tr>`).join("") || '<tr><td colspan="6">No patients this month.</td></tr>'}</tbody></table>
   <h2>Notes</h2>${ed("notes", "Highlights, staffing and plans for next month.")}
   <div class="sig"><div><b>${esc(admin().name + (admin().title ? ", " + admin().title : ""))}</b>Clinical lead / admin signature</div><div style="visibility:hidden"></div></div>${foot()}</article>`;
 }
@@ -812,7 +1240,7 @@ function makeDoc(t, id, o = {}) {
 const TNAME = Object.fromEntries(RTYPES.map(([k, n]) => [k, n]));
 function openEditor(t, ids, o = {}) {
   const docs = ids.map(id => makeDoc(t, id, o)).join("");
-  const who = ids.length === 1 ? (t === "therapist" ? store.get("thr/" + ids[0])?.name : t === "clinic" ? short(ids[0]) : P(ids[0])?.name) : plural(ids.length, t === "therapist" ? "therapist" : t === "clinic" ? "clinic" : "patient");
+  const who = ids.length === 1 ? (t === "therapist" ? store.get("thr/" + ids[0])?.name : t === "clinic" ? short(ids[0]) : dn(P(ids[0]))) : plural(ids.length, t === "therapist" ? "therapist" : t === "clinic" ? "clinic" : "patient");
   const when = t === "monthly" || t === "therapist" || t === "clinic" ? monthName(o.m || idx().months[0]) : t === "discharge" ? "" : o.from ? `${niceS(o.from)} – ${niceS(o.to)}` : "";
   EDIT = { t, ids, o, html: docs, title: [TNAME[t], who, when].filter(Boolean).join(" · "), savedId: null };
   go("editor");
@@ -831,7 +1259,7 @@ function printDocs() {
   $("#print").innerHTML = w.innerHTML;
   $$("#print [contenteditable]").forEach(e => e.removeAttribute("contenteditable"));
   const imgs = $$("#print img").filter(i => !i.complete);
-  const go2 = () => { window.print(); log("print", `Printed: ${EDIT?.title || "report"}`); };
+  const go2 = () => { window.print(); log("print", `Printed: ${EDIT?.title || "report"}`); markDs(); };
   if (imgs.length) Promise.all(imgs.map(i => new Promise(r => { i.onload = i.onerror = r; }))).then(go2); else go2();
 }
 addEventListener("afterprint", () => { $("#print").innerHTML = ""; });
@@ -854,17 +1282,17 @@ function vLogs() {
 function logRows(tab, from, to) {
   const okT = sl => !UI.logTher || sl === UI.logTher, okC = c => !UI.logClinic || c === UI.logClinic;
   if (tab === "att") return { head: ["Date", "Therapist", "Clinic", "Check-in", "Check-out", "Hours", "Leave"], rows: idx().att.filter(a => a.date >= from && a.date <= to && okT(a.slug) && okC(a.clinic)).map(a => [`${dayName(a.date)} ${nice(a.date)}`, a.name, short(a.clinic), a.leave === "full" ? "—" : a.in || hm(a.inAt) || "", a.out || hm(a.outAt) || "", a.inAt && a.outAt ? String(round((new Date(a.outAt) - new Date(a.inAt)) / 36e5, 1)) : "", a.leave ? [a.leave === "full" ? "Full day" : "Half day", a.coverBy && "compensated by " + a.coverBy, a.note].filter(Boolean).join(" · ") : ""]) };
-  if (tab === "ses") { const out = []; idx().own.forEach(list => list.forEach(s => { if (s.date >= from && s.date <= to && okT(slug(s.therapist)) && okC(s.clinic)) out.push(s); })); out.sort((a, b) => b.date.localeCompare(a.date)); return { head: ["Date", "Patient", "Therapy", "Therapist", "Compensating for", "Clinic", "Attendance", "Minutes", "Status", "Notes"], rows: out.map(s => [`${dayName(s.date)} ${nice(s.date)}`, P(s.patientId)?.name || "", fieldName(s.field), s.therapist || "", s.cover || "", short(s.clinic), s.attendance, s.attendance === "Present" ? String(s.duration || "") : "", s.status || "", s.remarks || ""]) }; }
+  if (tab === "ses") { const out = []; idx().own.forEach(list => list.forEach(s => { if (s.date >= from && s.date <= to && okT(slug(s.therapist)) && okC(s.clinic)) out.push(s); })); out.sort((a, b) => b.date.localeCompare(a.date)); return { head: ["Date", "Patient", "Therapy", "Therapist", "Compensating for", "Clinic", "Attendance", "Minutes", "Status", "Notes"], rows: out.map(s => [`${dayName(s.date)} ${nice(s.date)}`, dn(P(s.patientId) || {}), fieldName(s.field), s.therapist || "", s.cover || "", short(s.clinic), s.attendance, s.attendance === "Present" ? String(s.duration || "") : "", s.status || "", s.remarks || ""]) }; }
   if (tab === "cover") {
     const rows = [], g = {};
-    idx().att.filter(a => a.leave && a.date >= from && a.date <= to && okT(a.slug) && okC(a.clinic)).forEach(a => rows.push([a.date, `${dayName(a.date)} ${nice(a.date)}`, a.name, a.leave === "full" ? "Leave (full day)" : "Leave (half day)", [a.coverBy && "Compensated by " + a.coverBy, a.note].filter(Boolean).join(" · ")]));
-    idx().own.forEach((list, pid) => list.forEach(s => { if (!s.cover || s.date < from || s.date > to || !okT(slug(s.therapist)) || !okC(s.clinic)) return; const k = s.date + "|" + slug(s.therapist) + "|" + nameToks(s.cover).join("-"), o = g[k] ||= { d: s.date, by: s.therapist || "", for: s.cover, p: new Set(), n: 0, m: 0 }; o.p.add(P(pid)?.name || "Unnamed"); if (s.attendance === "Present") { o.n++; o.m += Number(s.duration) || 0; } }));
+    leaveDays(from, to).filter(l => okT(l.slug) && (!UI.logClinic || l.clinic === UI.logClinic || (l.src === "note" && (store.get("thr/" + l.slug)?.clinics || []).includes(UI.logClinic)))).forEach(l => rows.push([l.date, `${dayName(l.date)} ${nice(l.date)}`, l.name, l.kind === "full" ? "Leave (full day)" : "Leave (half day)", [l.by && "Compensated by " + l.by, l.note, l.src === "note" ? "noted in REPORTS Admin" : l.src === "both" ? "phone and REPORTS Admin" : ""].filter(Boolean).join(" · ")]));
+    idx().own.forEach((list, pid) => list.forEach(s => { if (!s.cover || s.date < from || s.date > to || !okT(slug(s.therapist)) || !okC(s.clinic)) return; const k = s.date + "|" + slug(s.therapist) + "|" + nameToks(s.cover).join("-"), o = g[k] ||= { d: s.date, by: s.therapist || "", for: s.cover, p: new Set(), n: 0, m: 0 }; o.p.add(dn(P(pid) || {})); if (s.attendance === "Present") { o.n++; o.m += Number(s.duration) || 0; } }));
     Object.values(g).forEach(o => rows.push([o.d, `${dayName(o.d)} ${nice(o.d)}`, o.by, "Compensating for " + o.for, `${[...o.p].join(", ")} · ${plural(o.n, "session")} · ${o.m} min`]));
     rows.sort((a, b) => b[0].localeCompare(a[0]) || a[3].localeCompare(b[3]));
     return { head: ["Date", "Therapist", "What", "Details"], rows: rows.map(r => r.slice(1)) };
   }
   if (tab === "pdf") return { head: ["File", "Added", "From", "Clinic", "Week", "Reports"], rows: store.all("pkt").sort((a, b) => b.added.localeCompare(a.added)).map(k => [`<button class="btn sm" data-act="openPdf" data-h="${esc(k.hash)}">Open</button> ${esc(k.file)}`, `${nice(k.added.slice(0, 10))} ${hm(k.added)}`, k.kind === "cover" ? `${k.by} (compensated for ${k.coverFor})` : k.by, short(k.clinic), weekLabel(k.week), k.names.join(", ")]) };
-  return { head: ["When", "What", "Details"], rows: store.all("log").sort((a, b) => b.at.localeCompare(a.at)).map(l => [`${nice(l.at.slice(0, 10))} ${hm(l.at)}`, ({ import: "PDF added", print: "Printed", save: "Saved", edit: "Edited", discharge: "Discharged", backup: "Backup", restore: "Restore", lock: "Passcode" })[l.t] || l.t, l.text]) };
+  return { head: ["When", "What", "Details"], rows: store.all("log").sort((a, b) => b.at.localeCompare(a.at)).map(l => [`${nice(l.at.slice(0, 10))} ${hm(l.at)}`, ({ import: "PDF added", print: "Printed", save: "Saved", edit: "Edited", discharge: "Discharged", backup: "Backup", restore: "Restore", lock: "Passcode", review: "Reviewed", leave: "Leave", folder: "Folder", key: "Backup key" })[l.t] || l.t, l.text]) };
 }
 function downloadBlob(blob, name) { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000); }
 function csv() {
@@ -909,14 +1337,14 @@ function vSettings() {
   <section class="card"><h2>Passcode</h2><p class="muted">The passcode locks this screen. Anyone who can sign in to this laptop could still reach the browser's saved files, so keep the laptop's own login locked too.</p><button class="btn" data-act="changePin">Change passcode</button></section>
   <section class="card"><h2>Backup</h2><p>Records live only on this laptop. Download a backup every week and keep it somewhere safe, such as your own Google Drive. The file holds patient records, so don't share it. ${lb ? `Last backup: <b>${esc(nice(lb.slice(0, 10)))}</b>.` : "<b>No backup yet.</b>"}</p>
     <div class="row"><button class="btn red" data-act="backup" data-pdf="1">Download backup (with PDFs)</button><button class="btn" data-act="backup">Records only (smaller)</button><button type="button" class="btn ghost" data-act="pickRestore">Restore a backup</button><input type="file" id="rsF" accept="application/json,.json" class="sr" tabindex="-1" aria-hidden="true"></div></section>
-  <section class="card"><h2>About</h2><p class="muted">REPORTS Admin reads the weekly PDFs that therapists send from the REPORTS phone app. Nothing is sent anywhere, and there is no AI. Version 1.</p>
+  <section class="card"><h2>About</h2><p class="muted">REPORTS Admin reads the weekly PDFs that therapists send from the REPORTS phone app. Nothing is sent anywhere, and there is no AI: the clinical review uses simple rules on your records. Version 2.</p>
     <details><summary>Erase everything on this laptop</summary><p>Removes every record, PDF and setting from this laptop. Download a backup first.</p><div class="row"><label for="eraseT" class="sr">Type ERASE</label><input id="eraseT" placeholder="Type ERASE" style="max-width:220px"><button class="btn red" data-act="erase">Erase</button></div></details></section>`;
 }
 async function backup(withPdf) {
   toast("Preparing backup…");
   const docs = {}; store.each((k, v) => { if (k !== "set/lock") docs[k] = v; });
   const files = {};
-  if (withPdf) for (const [k, b] of await store.allFiles()) files[k] = b64(new Uint8Array(await b.arrayBuffer()));
+  if (withPdf) for (const [k, b] of await store.allFiles()) if (b instanceof Blob) files[k] = b64(new Uint8Array(await b.arrayBuffer()));
   downloadBlob(new Blob([JSON.stringify({ format: "reports-admin-backup/1", at: new Date().toISOString(), docs, files })], { type: "application/json" }), `REPORTS Admin backup ${today()}.json`);
   await store.put("set/backup", { at: new Date().toISOString(), pdf: !!withPdf });
   log("backup", `Backup downloaded${withPdf ? " with PDFs" : ""}`); render();
@@ -944,6 +1372,19 @@ function ask(title, body, ok = "OK", cancel = "Cancel") {
 
 /* ---------- actions ---------- */
 const ACT = {
+  revFlags: async el => { const p = P(el.dataset.id); if (!p) return; const f = flagsOf(p), until = addDays(today(), 14); if (!f.length) return; await store.putMany(f.map(x => ["rev/" + p.id + "_" + x.k, { k: x.k, at: new Date().toISOString(), until }])); log("review", `Reviewed ${dn(p)}: ${f.map(x => FLAGS[x.k].t).join(", ")}`); toast("Marked reviewed. Hidden for 2 weeks"); render(); },
+  chk: async el => { const k = el.dataset.k; await store.put("chk/" + k, { at: new Date().toISOString() }); log("review", `Leave check marked checked: ${k.split("|").slice(0, 2).join(" ")}`); toast("Marked checked"); render(); },
+  noteLeave: el => noteLeave(el.dataset || {}),
+  delNote: async el => { const n = store.get("lvn/" + el.dataset.k); if (!n) return; if (!(await ask("Remove this leave note?", `<p>${esc(n.name)} · ${esc(dayName(n.date))} ${esc(nice(n.date))}</p><p class="muted">Leave that the phone recorded stays.</p>`, "Remove"))) return; await store.del("lvn/" + el.dataset.k); log("leave", `Leave note removed: ${n.name}, ${nice(n.date)}`); toast("Leave note removed"); render(); },
+  join: async el => { const c = P(el.dataset.id), to = $("#jn_" + CSS.escape(el.dataset.id))?.value; if (!c || !to) return; await store.put("pat/" + c.id, { ...c, linkTo: to }); dirty(); log("edit", to === "none" ? `Kept the compensated record ${c.name} as a separate patient` : `Joined the compensated record ${c.name} to ${P(to)?.name || "a patient"}`); toast(to === "none" ? "Kept as a separate patient" : "Joined. Its sessions now count in the patient's reports"); render(); },
+  lvWeek: el => { UI.lvWeek = el.dataset.d; render(); },
+  tbl: el => { const t = document.getElementById(el.getAttribute("aria-controls")); if (!t) return; const on = el.getAttribute("aria-expanded") !== "true"; el.setAttribute("aria-expanded", String(on)); t.hidden = !on; el.textContent = on ? "Hide table" : "Show as table"; },
+  addRev: async el => { const p = P(el.dataset.id), d = $("#pnRevD")?.value; if (!p || !/^\d{4}-\d{2}-\d{2}$/.test(d || "")) return toast("Choose the date of the doctor's review"); if (d > today()) return toast("The review date can't be in the future"); await store.put("pat/" + p.id, { ...p, docRev: [...new Set([...(p.docRev || []), d])].sort() }); log("edit", `Doctor's review on ${nice(d)} added for ${p.name}`); toast("Doctor's review added"); render(); },
+  delRev: async el => { const p = P(el.dataset.id); if (!p) return; await store.put("pat/" + p.id, { ...p, docRev: (p.docRev || []).filter(x => x !== el.dataset.d) }); log("edit", `Doctor's review on ${nice(el.dataset.d)} removed for ${p.name}`); toast("Review removed"); render(); },
+  focusName: () => { const i = $("#pnReal"); if (i) { i.scrollIntoView({ block: "center" }); i.focus(); } },
+  pickFolder: () => pickFolder(),
+  scanNow: () => scanFolder(true, true),
+  stopFolder: async () => { if (!(await ask("Stop reading the folder?", "<p>PDFs already added stay. You can choose a folder again any time.</p>", "Stop reading"))) return; FOLDER.h = null; FOLDER.perm = ""; await store.putFile("fs/dir", null); log("folder", "Stopped reading the PDF folder"); toast("Stopped reading the folder"); render(); },
   addListed: async el => { const t = store.get("thr/" + el.dataset.id), r = roster(); if (!t || !r) return; const bi = Number($("#ub_" + el.dataset.id).value) || 0; r[bi] = { ...r[bi], names: [...(r[bi].names || []), t.name] }; await store.put("set/roster", { branches: r }); log("edit", `Added ${t.name} to ${r[bi].branch}`); toast(`${t.name} added to ${r[bi].branch}`); render(); },
   keysPdf: () => {
     const ts = therList();
@@ -978,18 +1419,18 @@ const ACT = {
   saveDoc: async () => {
     const html = $("#papers").innerHTML, id = EDIT.savedId || uid();
     await store.put("saved/" + id, { id, type: EDIT.t, title: EDIT.title, ref: EDIT.ids.length === 1 ? EDIT.ids[0] : "", html, at: new Date().toISOString() });
-    EDIT.savedId = id; EDIT.html = html; EDIT.dirty = false; log("save", `Saved: ${EDIT.title}`); toast("Saved — find it under Make reports or on the patient's page"); render();
+    EDIT.savedId = id; EDIT.html = html; EDIT.dirty = false; await markDs(); log("save", `Saved: ${EDIT.title}`); toast("Saved — find it under Make reports or on the patient's page"); render();
   },
   openSaved: el => { const s = store.get("saved/" + el.dataset.id); if (!s) return; EDIT = { t: s.type, ids: s.ref ? [s.ref] : [], o: {}, html: s.html, title: s.title, savedId: s.id }; go("editor"); },
   delSaved: async el => { const s = store.get("saved/" + el.dataset.id); if (!s || !(await ask("Delete this document?", `<p>${esc(s.title)}</p><p class="muted">The patient records stay. Only this saved copy is removed.</p>`, "Delete"))) return; await store.del("saved/" + s.id); toast("Deleted"); render(); },
   markDis: async () => {
     const id = EDIT.ids[0], p = P(id); if (!p) return;
     const last = sessOf(id).filter(s => s.attendance === "Present").pop()?.date || today();
-    if (!(await ask("Mark as discharged?", `<p>${esc(p.name)} moves to <b>Discharged</b> and stops appearing in "still to come".</p><div class="f"><label for="dDate">Discharge date</label><input id="dDate" type="date" value="${esc(p.dischargeDate || last)}"></div>`, "Mark discharged"))) return;
+    if (!(await ask("Mark as discharged?", `<p>${esc(dn(p))} moves to <b>Discharged</b> and stops appearing in "still to come".</p><div class="f"><label for="dDate">Discharge date</label><input id="dDate" type="date" value="${esc(p.dischargeDate || last)}"></div>`, "Mark discharged"))) return;
     const dd = $("#dDate").value || last;
-    await store.put("pat/" + id, { ...p, adminStatus: "discharged", dischargeDate: dd }); log("discharge", `${p.name} discharged on ${nice(dd)}`); toast(`${p.name} marked as discharged`); render();
+    await store.put("pat/" + id, { ...p, adminStatus: "discharged", dischargeDate: dd }); log("discharge", `${dn(p)} discharged on ${nice(dd)}`); toast(`${dn(p)} marked as discharged`); render();
   },
-  reactivate: async el => { const p = P(el.dataset.id); await store.put("pat/" + p.id, { ...p, adminStatus: "", dischargeDate: "" }); log("edit", `${p.name} marked active again`); toast("Marked as active"); render(); },
+  reactivate: async el => { const p = P(el.dataset.id); await store.put("pat/" + p.id, { ...p, adminStatus: "", dischargeDate: "" }); log("edit", `${dn(p)} marked active again`); toast("Marked as active"); render(); },
   csv: () => csv(),
   backup: el => backup(!!el.dataset.pdf),
   changePin: async () => {
@@ -1025,6 +1466,79 @@ document.addEventListener("keydown", e => {
 });
 $("#lockB").onclick = () => lock();
 
+/* ---------- a folder that REPORTS Admin reads by itself (Chrome or Edge on a laptop; no login, no cloud) ---------- */
+const FOLDER = { h: null, perm: "", busy: false, ok: typeof window.showDirectoryPicker === "function" };
+async function folderLoad() { try { const h = await store.getFile("fs/dir"); FOLDER.h = h && typeof h.values === "function" ? h : null; } catch { FOLDER.h = null; } }
+async function folderPerm(askNow) {
+  const h = FOLDER.h; if (!h) return "none";
+  try { let s = h.queryPermission ? await h.queryPermission({ mode: "read" }) : "granted"; if (s !== "granted" && askNow && h.requestPermission) s = await h.requestPermission({ mode: "read" }); return s; } catch { return "denied"; }
+}
+const hereIs = (...r) => r.includes((location.hash.slice(1) || "home").split("/")[0]);
+async function pickFolder() {
+  if (!FOLDER.ok) return toast("Open REPORTS Admin in Google Chrome or Microsoft Edge to read a folder");
+  try {
+    const h = await window.showDirectoryPicker({ id: "reports-pdfs", mode: "read" });
+    FOLDER.h = h; FOLDER.perm = "granted"; await store.putFile("fs/dir", h); await store.put("set/scan", { seen: {}, name: h.name, at: "", n: 0 });
+    log("folder", `Reading weekly PDFs from the folder ${h.name}`); await scanFolder(false, true); render();
+  } catch (e) { if (e?.name !== "AbortError") toast("That folder can't be opened. Make a folder inside Documents or Desktop and choose it."); }
+}
+async function scanFolder(askNow = false, loud = false) {
+  if (!FOLDER.h || FOLDER.busy || LOCK.on || UI.imp === "busy") return 0;
+  const before = FOLDER.perm; FOLDER.perm = await folderPerm(askNow);
+  if (FOLDER.perm !== "granted") { if (loud) toast("Allow REPORTS Admin to read the folder"); if (before !== FOLDER.perm && hereIs("home", "import")) render(); return 0; }
+  FOLDER.busy = true; let added = 0;
+  try {
+    const sc = store.get("set/scan") || {}, seen = { ...(sc.seen || {}) }, files = [];
+    for await (const e of FOLDER.h.values()) { if (e.kind !== "file" || !/\.pdf$/i.test(e.name)) continue; const f = await e.getFile(), k = `${e.name}|${f.size}|${f.lastModified}`; if (!seen[k]) files.push([k, f]); }
+    const res = files.length ? await importFiles(files.map(x => x[1])) : [];
+    res.forEach((r, i) => { seen[files[i][0]] = r.st; if (r.st === "g") added++; });
+    await store.put("set/scan", { seen, name: FOLDER.h.name, at: new Date().toISOString(), n: (sc.n || 0) + added });
+    if (added) { const wk = res.filter(x => x.st === "g").map(x => x.week).sort().pop(); if (wk) { UI.week = wk; desk.clinic = ""; desk.query = ""; desk.filter = "all"; } log("folder", `${plural(added, "PDF")} added from the folder ${FOLDER.h.name}`); }
+    if (added || loud) toast(added ? `Added ${plural(added, "PDF")} from your folder` : "Folder checked: nothing new");
+  } catch (e) { if (loud) toast("Could not read the folder: " + (e.message || e)); }
+  FOLDER.busy = false;
+  if ((added || loud || before !== FOLDER.perm) && hereIs("home", "import")) render();
+  return added;
+}
+const folderBanner = () => FOLDER.h && FOLDER.perm && !["granted", "none"].includes(FOLDER.perm) ? `<div class="fban" role="status"><span aria-hidden="true">📁</span><span>REPORTS Admin needs your OK to read the folder <b>${esc(FOLDER.h.name)}</b> again.</span><button class="btn sm primary" data-act="scanNow">Allow and check</button></div>` : "";
+setInterval(() => { if (!LOCK.on && document.visibilityState === "visible") scanFolder(); }, 180000);
+let lastFocusScan = 0;
+addEventListener("focus", () => { if (Date.now() - lastFocusScan > 30000) { lastFocusScan = Date.now(); scanFolder(); } });
+
+/* ---------- chart tooltips: hover and keyboard focus show the same text ---------- */
+const tipEl = document.createElement("div"); tipEl.id = "tip"; tipEl.setAttribute("role", "tooltip"); tipEl.hidden = true; document.body.append(tipEl);
+function showTip(el, x, y) {
+  const b = document.createElement("b"), s = document.createElement("span"); b.textContent = el.dataset.tv || ""; s.textContent = el.dataset.tl || "";
+  tipEl.replaceChildren(b, s); tipEl.hidden = false;
+  const r = tipEl.getBoundingClientRect(); tipEl.style.left = Math.max(8, Math.min(innerWidth - r.width - 8, x - r.width / 2)) + "px"; tipEl.style.top = (y - r.height - 12 < 8 ? y + 18 : y - r.height - 12) + "px";
+}
+document.addEventListener("pointermove", e => { const el = e.target.closest?.("[data-tv]"); if (el) showTip(el, e.clientX, e.clientY); else if (!tipEl.hidden && !document.activeElement?.matches?.("[data-tv]")) tipEl.hidden = true; });
+document.addEventListener("focusin", e => { const el = e.target.closest?.("[data-tv]"); if (!el) { tipEl.hidden = true; return; } const r = el.getBoundingClientRect(); showTip(el, r.left + r.width / 2, r.top); });
+document.addEventListener("focusout", () => { tipEl.hidden = true; });
+document.documentElement.addEventListener("pointerleave", () => { tipEl.hidden = true; });
+
+/* ---------- note a leave (when a therapist calls in) ---------- */
+async function noteLeave(o = {}) {
+  const ts = therList(); if (!ts.length) return toast("Add your therapist list in Settings first");
+  const pre = ts.find(t => o.n && sameName(t.name, o.n))?.slug || "", d = o.d || today(), byPre = ts.find(t => o.by && sameName(t.name, o.by))?.name || "";
+  const body = `<div class="grid g2"><div class="f"><label for="nlT">Therapist on leave</label><select id="nlT">${ts.map(t => opt(t.slug, t.name, pre)).join("")}</select></div>
+    <div class="f"><label for="nlK">Leave</label><select id="nlK">${opt("full", "Full day", "full")}${opt("half", "Half day", "")}</select></div>
+    <div class="f"><label for="nlF">From</label><input id="nlF" type="date" value="${esc(d)}"></div><div class="f"><label for="nlE">To</label><input id="nlE" type="date" value="${esc(d)}"></div>
+    <div class="f"><label for="nlB">Compensated by</label><select id="nlB">${opt("", "Not decided yet", byPre)}${ts.map(t => opt(t.name, t.name, byPre)).join("")}</select></div>
+    <div class="f"><label for="nlN">Note <span class="muted small">(optional)</span></label><input id="nlN" autocomplete="off" placeholder="e.g. Fever, family function"></div></div>
+    <p class="muted small">Sundays are skipped. Leave the therapist marks on the phone is kept too; both show here.</p>`;
+  if (!(await ask("Note a leave", body, "Save leave"))) return;
+  const t = ts.find(x => x.slug === $("#nlT").value), kind = $("#nlK").value, a = $("#nlF").value, b = $("#nlE").value || a, by = $("#nlB").value, note = $("#nlN").value.trim();
+  if (!t || !/^\d{4}-\d{2}-\d{2}$/.test(a) || !/^\d{4}-\d{2}-\d{2}$/.test(b)) return toast("Choose the therapist and the dates");
+  if (by && sameName(by, t.name)) return toast("Choose a different colleague to compensate");
+  const [x, y] = [a, b].sort(), W = [];
+  for (let dd = x; dd <= y && W.length < 31; dd = addDays(dd, 1)) if (parse(dd).getDay() !== 0) W.push(["lvn/" + dd + "_" + t.slug, { date: dd, slug: t.slug, name: t.name, kind, by, note, at: new Date().toISOString() }]);
+  if (!W.length) return toast("Those dates are only Sundays");
+  await store.putMany(W); log("leave", `Leave noted for ${t.name}: ${spans(W.map(w => w[1].date))}${by ? ", compensated by " + by : ""}`);
+  toast(`Leave noted for ${t.name}`); render();
+}
+const markDs = async () => { if (EDIT?.t !== "discharge") return; const W = EDIT.ids.map(id => P(id)).filter(p => p && !p.dsAt).map(p => ["pat/" + p.id, { ...p, dsAt: today() }]); if (W.length) { await store.putMany(W); dirty(); } };
+
 /* ---------- install and offline ---------- */
 let promptEv = null;
 addEventListener("beforeinstallprompt", e => { e.preventDefault(); promptEv = e; $("#installB").hidden = false; });
@@ -1036,10 +1550,11 @@ if ("serviceWorker" in navigator && (location.protocol === "https:" || location.
 (async () => {
   applyUI();
   await store.open();
+  await folderLoad();
   applyUI();
   try { navigator.storage?.persist?.(); } catch {}
   if (!location.hash) history.replaceState(null, "", "#home");
   showGate(store.get("set/lock") ? "unlock" : "create");
 })();
-if (/[?&]test\b/.test(location.search)) window.ADMIN = { store, idx, importFiles, stats };
+if (/[?&]test\b/.test(location.search)) window.ADMIN = { store, idx, importFiles, stats, flagsOf, docCheck, coverChecks, dirty, scanWith: async h => { FOLDER.h = h; FOLDER.perm = ""; return scanFolder(false, true); } };
 })();
