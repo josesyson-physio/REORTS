@@ -1133,13 +1133,14 @@ function drawSide() {
   const a = myAtt();
   $("meCard").innerHTML = me() ? `<div class="mecard"><span class="av" style="background:var(--grad);color:#1a0708">${esc(initials(me()))}</span><div><b>${esc(me())} ${ID?.owner ? "" : "🔒"}</b><small>${a?.leave === "full" ? "On leave today 🌴" : a?.in ? (a.out ? `Out ${esc(a.out)}` : `In since ${esc(a.in)}`) + (a.leave ? " · half-day leave" : "") : a?.leave ? "Half-day leave · not checked in" : "Not checked in"}</small></div></div>
    ${ID?.owner ? "" : a?.leave === "full" ? '<button class="btn sm" id="lvWork2" style="width:100%;margin-top:8px">I\'m working today</button>' : a?.inAt && !a.out ? '<button class="btn sm red" id="coB" style="width:100%;margin-top:8px">Check out for today 👋</button>' : !a?.inAt ? '<button class="btn sm red" id="ciB" style="width:100%;margin-top:8px">Check in ⚡</button>' : ""}
-   ${ID && !ID.owner ? '<div class="row" style="margin-top:6px"><button class="btn sm ghost" id="lvB" style="flex:1">🌴 Leave</button><button class="btn sm ghost" id="cvB2" style="flex:1">🤝 Compensating</button></div>' : ""}<div class="row" style="margin-top:6px"><button class="btn sm ghost" id="swB" style="flex:1">${ID?.owner ? "Team logins" : "My clinics"}</button>${ID?.owner ? "" : '<button class="btn sm ghost" id="pinB" title="Change my passcode" aria-label="Change my passcode">🔑</button>'}${OWNER && !ID?.owner ? '<button class="btn sm ghost" id="lgB" title="Team logins" aria-label="Team logins">👥</button>' : ""}<button class="btn sm ghost" id="hideB" title="${HIDE ? "Show patient names" : "Hide patient names"}" aria-label="Toggle patient names">${HIDE ? "🙈" : "👁️"}</button><button class="btn sm ghost" id="inB" title="Replay welcome" aria-label="Replay welcome intro">✨</button></div>` : '<button class="btn sm red" id="ciB">Set up my account 🔒</button>';
+   ${ID && !ID.owner ? '<div class="row" style="margin-top:6px"><button class="btn sm ghost" id="lvB" style="flex:1">🌴 Leave</button><button class="btn sm ghost" id="recB" aria-label="My backup key">🔑 Key</button><button class="btn sm ghost" id="cvB2" style="flex:1">🤝 Compensating</button></div>' : ""}<div class="row" style="margin-top:6px"><button class="btn sm ghost" id="swB" style="flex:1">${ID?.owner ? "Team logins" : "My clinics"}</button>${ID?.owner ? "" : '<button class="btn sm ghost" id="pinB" title="Change my passcode" aria-label="Change my passcode">🔑</button>'}${OWNER && !ID?.owner ? '<button class="btn sm ghost" id="lgB" title="Team logins" aria-label="Team logins">👥</button>' : ""}<button class="btn sm ghost" id="hideB" title="${HIDE ? "Show patient names" : "Hide patient names"}" aria-label="Toggle patient names">${HIDE ? "🙈" : "👁️"}</button><button class="btn sm ghost" id="inB" title="Replay welcome" aria-label="Replay welcome intro">✨</button></div>` : '<button class="btn sm red" id="ciB">Set up my account 🔒</button>';
   if ($("coB")) $("coB").onclick = checkOut;
   if ($("lvWork2")) $("lvWork2").onclick = () => { try { $("account").hidePopover(); } catch {} removeLeave(today()); };
   if ($("lvB")) $("lvB").onclick = openLeave; if ($("cvB2")) $("cvB2").onclick = openCover;
   if ($("ciB")) $("ciB").onclick = () => ID ? openGate() : openSetup();
   if ($("swB")) $("swB").onclick = () => ID?.owner ? openLogins() : openSetup(true);
   if ($("pinB")) $("pinB").onclick = () => openPin("change");
+  if ($("recB")) $("recB").onclick = () => { ensureRec().then(showRec); };
   if ($("lgB")) $("lgB").onclick = openLogins;
   if ($("hideB")) $("hideB").onclick = () => { HIDE = !HIDE; store.set("mp.hide", HIDE); toast(HIDE ? "Patient names hidden 🙈" : "Patient names shown"); render(); };
   if ($("inB")) $("inB").onclick = () => window.VIBE?.intro(() => {});
@@ -1212,9 +1213,9 @@ function syncID() {
 let idle = 0, locked = false;
 ["pointerdown", "keydown", "scroll", "touchstart"].forEach(ev => addEventListener(ev, () => { idle = 0; }, { passive: true }));
 setInterval(() => { if (++idle >= 18 && !locked && ID && $("gate").hidden && $("intro").hidden) { locked = true; const o = document.createElement("div"); o.id = "plock"; o.style.cssText = "position:fixed;inset:0;z-index:98;backdrop-filter:blur(22px);background:rgba(5,7,14,.82);display:grid;place-items:center;text-align:center;padding:20px"; const withPin = !ID.owner && !!VAULT;
-    o.innerHTML = '<div><div style="font-size:54px">🔒</div><h2 style="margin:12px 0 6px">Patient details hidden</h2><p class="note">Hidden after 3 minutes without activity, to protect patient privacy.</p>' + (withPin ? '<form id="lockF" autocomplete="off" style="max-width:300px;margin:14px auto 0"><input id="lockPin" type="password" inputmode="numeric" maxlength="8" placeholder="Your passcode" class="pinbox"><p id="lockMsg" class="note" style="min-height:20px;margin:8px 0 0;color:#ff7a82;font-weight:600"></p><button class="btn red" style="margin-top:6px;min-height:50px;padding:0 28px;width:100%">Unlock 🔓</button></form>' : '<button class="btn red" style="margin-top:12px;min-height:50px;padding:0 28px">Tap to continue</button>') + '</div>';
+    o.innerHTML = '<div><div style="font-size:54px">🔒</div><h2 style="margin:12px 0 6px">Patient details hidden</h2><p class="note">Hidden after 3 minutes without activity, to protect patient privacy.</p>' + (withPin ? '<form id="lockF" autocomplete="off" style="max-width:300px;margin:14px auto 0"><input id="lockPin" type="password" inputmode="numeric" maxlength="8" placeholder="Your passcode" class="pinbox"><p id="lockMsg" class="note" style="min-height:20px;margin:8px 0 0;color:#ff7a82;font-weight:600"></p><button class="btn red" style="margin-top:6px;min-height:50px;padding:0 28px;width:100%">Unlock 🔓</button><button type="button" class="btn sm ghost" id="lockForgot" style="margin-top:10px">Forgot? Use my backup key</button></form>' : '<button class="btn red" style="margin-top:12px;min-height:50px;padding:0 28px">Tap to continue</button>') + '</div>';
     const open = () => { o.remove(); locked = false; idle = 0; };
-    if (withPin) { setTimeout(() => o.querySelector("#lockPin")?.focus(), 60); o.querySelector("#lockF").onsubmit = async e => { e.preventDefault(); const v = o.querySelector("#lockPin").value.trim(); if (Date.now() < pinWait) { o.querySelector("#lockMsg").textContent = "Too many tries — wait 30 seconds."; return; } if (await checkPin(v)) { pinTries = 0; open(); } else { if (++pinTries >= 5) { pinTries = 0; pinWait = Date.now() + 30000; } o.querySelector("#lockMsg").textContent = "Wrong passcode."; o.querySelector("#lockPin").value = ""; buzz([30, 40, 30]); } }; }
+    if (withPin) { setTimeout(() => o.querySelector("#lockPin")?.focus(), 60); o.querySelector("#lockForgot").onclick = () => { open(); openPin("enter"); setTimeout(() => $("pinForgot")?.click(), 30); }; o.querySelector("#lockF").onsubmit = async e => { e.preventDefault(); const v = o.querySelector("#lockPin").value.trim(); if (Date.now() < pinWait) { o.querySelector("#lockMsg").textContent = "Too many tries — wait 30 seconds."; return; } if (await checkPin(v)) { pinTries = 0; open(); } else { if (++pinTries >= 5) { pinTries = 0; pinWait = Date.now() + 30000; } o.querySelector("#lockMsg").textContent = "Wrong passcode."; o.querySelector("#lockPin").value = ""; buzz([30, 40, 30]); } }; }
     else o.onclick = open;
     document.body.append(o); } }, 10000);
 function flow() {
@@ -1238,7 +1239,27 @@ const emailKey = e => sha("motionplus:" + String(e || "").trim().toLowerCase());
 const okPin = x => /^\d{4,8}$/.test(x || "");
 async function pinHash(pin, salt, iter) { const k = await crypto.subtle.importKey("raw", enc8.encode(pin), "PBKDF2", false, ["deriveBits"]); return b64(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations: iter }, k, 256)); }
 async function loadVault() { if (!db || !UID) return (VAULT = null); try { const sn = await db.doc("vault/" + UID).get(); VAULT = sn.exists ? sn.data() : null; } catch { VAULT = null; } return VAULT; }
-async function savePin(pin) { const salt = crypto.getRandomValues(new Uint8Array(16)), iter = 150000; const doc = { salt: b64(salt), hash: await pinHash(pin, salt, iter), iter, at: new Date().toISOString() }; await db.doc("vault/" + UID).set(doc); VAULT = doc; store.set("mp.pin." + UID, true); }
+/* backup key: made once per phone, kept with the passcode, sent to Dr. Jose inside each weekly PDF; lets a therapist who forgets the passcode choose a new one */
+const REC_ABC = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+const newRec = () => { const s = [...crypto.getRandomValues(new Uint8Array(8))].map(x => REC_ABC[x % REC_ABC.length]).join(""); return s.slice(0, 4) + "-" + s.slice(4); };
+const recNorm = x => String(x || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+async function ensureRec() {
+  if (!db || !UID || !ID || ID.owner) return; if (!VAULT) await loadVault(); if (!VAULT) return;
+  if (!VAULT.rec) { const doc = { ...VAULT, rec: newRec() }; try { await db.doc("vault/" + UID).set(doc); VAULT = doc; } catch { return; } }
+  if (!store.get("mp.recShown." + UID, false)) showRec();
+}
+function showRec() {
+  if (!VAULT?.rec) return; try { $("account").hidePopover(); } catch {}
+  const d = document.createElement("dialog"); d.className = "cvdlg"; d.setAttribute("aria-labelledby", "rkT");
+  d.innerHTML = `<div class="ch"><h2 id="rkT">🔑 Your backup key</h2></div>
+  <p class="reckey">${esc(VAULT.rec)}</p>
+  <p class="note" style="margin:0 0 8px">If you ever forget your passcode, tap <b>Use my backup key</b> on the passcode screen and type this key. Then you choose a new passcode and keep all your records.</p>
+  <p class="note" style="margin:0 0 14px">Dr. Jose gets a copy automatically with your weekly PDF, so he can read it to you. Don't share it with anyone else.</p>
+  <button type="button" class="btn red" id="rkOk" style="width:100%">Got it</button>`;
+  document.body.append(d); d.showModal(); d.onclose = () => d.remove();
+  d.querySelector("#rkOk").onclick = () => { store.set("mp.recShown." + UID, true); d.close(); };
+}
+async function savePin(pin) { const salt = crypto.getRandomValues(new Uint8Array(16)), iter = 150000; const doc = { salt: b64(salt), hash: await pinHash(pin, salt, iter), iter, at: new Date().toISOString(), rec: VAULT?.rec || newRec() }; await db.doc("vault/" + UID).set(doc); VAULT = doc; store.set("mp.pin." + UID, true); }
 async function checkPin(pin) { if (!VAULT) await loadVault(); if (!VAULT) return false; return (await pinHash(pin, unb64(VAULT.salt), VAULT.iter || 150000)) === VAULT.hash; }
 let pinTries = 0, pinWait = 0;
 const pinHint = "Pick 4–8 digits you will never forget — for example the last 6 digits of your mobile number, or your date of birth as DDMMYY. Don't share it with anyone.";
@@ -1252,9 +1273,18 @@ function openPin(mode, after) {
     <form id="pinF" autocomplete="off">${pinFields(set)}<p id="pinMsg" class="note" style="min-height:22px;font-weight:600;margin:10px 0 0"></p>
     <button class="checkin" id="pinGo">${set ? "Save my passcode 🔑" : "Unlock 🔓"}</button></form>
     ${mode === "change" ? '<p style="margin-top:12px"><button class="btn sm ghost" id="pinX" type="button">Cancel</button></p>' : ""}
-    ${set ? "" : '<p class="note" style="margin-top:14px">Forgot it? Ask Dr. Jose to reset your passcode.</p>'}</div>`;
+    ${set ? "" : '<p class="note" style="margin-top:14px">Forgot it? <button type="button" class="btn sm ghost" id="pinForgot">Use my backup key</button></p><form id="recF" hidden autocomplete="off"><input id="recIn" class="pinbox" autocapitalize="characters" spellcheck="false" placeholder="Backup key, e.g. K7QM-4TRA" aria-label="Backup key"><p id="recMsg" class="note" style="min-height:22px;font-weight:600;margin:8px 0 0">Dr. Jose has your key. Ask him to read it to you.</p><button class="checkin" id="recGo">Check key</button></form>'}</div>`;
   setTimeout(() => $("pin1")?.focus(), 60);
   if ($("pinX")) $("pinX").onclick = () => { g.hidden = true; };
+  if ($("pinForgot")) $("pinForgot").onclick = () => { $("pinF").hidden = true; $("pinForgot").parentElement.hidden = true; $("recF").hidden = false; setTimeout(() => $("recIn").focus(), 30); };
+  if ($("recF")) $("recF").onsubmit = async e => {
+    e.preventDefault(); const msg = $("recMsg"), bad = t => { msg.textContent = t; msg.style.color = "#ff7a82"; buzz([30, 40, 30]); };
+    if (Date.now() < pinWait) return bad("Too many tries — wait 30 seconds.");
+    if (!VAULT) await loadVault();
+    if (!VAULT?.rec) return bad("This phone has no backup key yet. Ask Dr. Jose for help.");
+    if (recNorm($("recIn").value) !== recNorm(VAULT.rec)) { if (++pinTries >= 5) { pinTries = 0; pinWait = Date.now() + 30000; } return bad("That key doesn't match. Check it with Dr. Jose."); }
+    pinTries = 0; toast("Key accepted 🔑 Choose a new passcode"); openPin("set", after);
+  };
   $("pinF").onsubmit = async e => {
     e.preventDefault(); const a = $("pin1").value.trim(), b = $("pin2")?.value.trim(), msg = $("pinMsg");
     const bad = t => { msg.textContent = t; msg.style.color = "#ff7a82"; buzz([30, 40, 30]); $("pinF").classList.remove("shake"); void $("pinF").offsetWidth; $("pinF").classList.add("shake"); };
@@ -1295,7 +1325,7 @@ async function openLogins() {
     } catch (er) { toast("Could not save: " + (er.message || er)); }
   };
 }
-function afterLogin() { if (!myAtt() && !ID?.owner) autoCheckIn(); else showBoost(); }
+function afterLogin() { if (!myAtt() && !ID?.owner) autoCheckIn(); else showBoost(); setTimeout(ensureRec, 1500); }
 let su = { tid: "", clinics: [] };
 function openSetup(edit) {
   const c = myClaim();
@@ -1384,6 +1414,7 @@ async function saveClaim() {
   syncID(); $("gate").hidden = true; buzz([20, 30, 20]); window.VIBE?.confetti(120);
   toast(su.edit ? "Clinics updated ✅" : `Welcome, ${t.name}! Your account and passcode are set 🔒`);
   render(); if (!su.edit && !myAtt()) setTimeout(autoCheckIn, 600);
+  if (!su.edit) setTimeout(ensureRec, 2500);
 }
 let gsel = { clinic: "" };
 /* attendance is recorded automatically the first time the app opens each day — no daily login */
@@ -2082,6 +2113,6 @@ window.MP.saveAssessment = async (pid, tool, title, big, value, summary, items) 
 window.MP.assessFor = pid => Object.values(S.assess).filter(a => a.pid === pid).sort((a, b) => (a.at || "").localeCompare(b.at || ""));
 window.MP.toast = toast; window.MP.esc = esc; window.MP.norm = norm; window.MP.avg = avg;
 /* used by pdf.js to pack each weekly PDF's records for REPORTS Admin */
-window.MP.who = () => ({ name: me(), clinics: ID?.clinics || [] }); window.MP.sameName = sameName; window.MP.dayLabel = dayLabel;
+window.MP.who = () => ({ name: me(), clinics: ID?.clinics || [] }); window.MP.sameName = sameName; window.MP.recKey = async () => { if (!VAULT) await loadVault(); return VAULT?.rec || ""; }; window.MP.dayLabel = dayLabel;
 window.MP.leaveDays = mon => Object.values(S.att).filter(a => a.leave && sameName(a.name, me()) && a.date >= mon && a.date <= addDays(mon, 5)).sort((a, b) => a.date.localeCompare(b.date)); window.MP.measuresFor = measuresFor; window.MP.scoreOf = scoreOf;
 })();

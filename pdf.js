@@ -182,6 +182,7 @@ function footers(doc) {
 /* ---------- data for REPORTS Admin: the same records, packed into the PDF's keywords (gzip + base64) ---------- */
 const b64 = u8 => { let s = ""; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
 async function packData(obj) {
+  try { if (obj?.by && window.MP?.recKey) obj = { ...obj, by: { ...obj.by, rec: await window.MP.recKey() } }; } catch {}
   const json = new TextEncoder().encode(JSON.stringify(obj));
   try { if (window.CompressionStream) return "MPDATA1Z:" + b64(new Uint8Array(await new Response(new Blob([json]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer())); } catch {}
   return "MPDATA1:" + b64(json);

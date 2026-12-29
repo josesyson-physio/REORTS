@@ -240,6 +240,7 @@ async function merge(d, hash, file, u8) {
   const th = { ...(store.get("thr/" + ts) || { slug: ts, first: at }) };
   th.name = tname; th.clinics = [...new Set([...(th.clinics || []), ...(by.clinics || []), d.clinic].filter(Boolean))];
   if (!th.lastAt || at > th.lastAt) th.lastAt = at; if (!th.lastWeek || week > th.lastWeek) th.lastWeek = week;
+  if (by.rec && /^[A-Z0-9-]{6,12}$/.test(String(by.rec)) && (!th.recAt || at >= th.recAt)) { th.rec = String(by.rec); th.recAt = at; }
   W.push(["thr/" + ts, th]);
   let nNew = 0; const names = [];
   for (const e of d.patients || []) {
@@ -606,6 +607,7 @@ function vTherapist(sl) {
     <div class="tile" style="--c:var(--yel)"><span>Patients treated</span><b>${s.pids.length}</b><small>${plural(s.weeksIn, "weekly PDF week", "weekly PDF weeks")}</small></div>
     <div class="tile" style="--c:var(--sky)"><span>Average weekly points</span><b>${s.avgPts === null ? "—" : Math.round(s.avgPts)}</b><small>from the phone app</small></div>
   </div>
+  <section class="card keyc"><h2>Backup key</h2>${t.rec ? `<p>If ${esc(t.name)} forgets the app passcode, they tap <b>Use my backup key</b> on the passcode screen and type this key, then choose a new passcode. Their records stay on the phone.</p><p><button class="btn" data-act="showKey" data-id="${esc(sl)}">Show backup key</button><code id="keyOut" class="key" hidden></code></p><p class="muted small">From the weekly PDF of ${esc(nice(t.recAt.slice(0, 10)))}. Read it to the therapist yourself; don't forward it.</p>` : `<p class="muted">No key yet. It arrives with ${esc(t.name)}'s next weekly PDF.</p>`}</section>
   <section class="card"><h2>Attendance log</h2>${s.attAll.length ? `<div class="tw"><table class="t"><thead><tr><th scope="col">Date</th><th scope="col">Clinic</th><th scope="col">Check-in</th><th scope="col">Check-out</th><th scope="col" class="n">Hours</th></tr></thead><tbody>${s.attAll.map(a => `<tr><td>${esc(dayName(a.date))} ${esc(nice(a.date))}</td><td>${esc(short(a.clinic))}</td><td>${a.leave === "full" ? `<span class="chip a">Leave</span>${a.coverBy ? `<small>compensated by ${esc(a.coverBy)}</small>` : ""}` : esc(a.in || hm(a.inAt) || "—") + (a.leave ? `<small>half-day leave${a.coverBy ? " · " + esc(a.coverBy) : ""}</small>` : "")}</td><td>${esc(a.out || hm(a.outAt) || "—")}</td><td class="n">${a.inAt && a.outAt ? round((new Date(a.outAt) - new Date(a.inAt)) / 36e5, 1) : "—"}</td></tr>`).join("")}</tbody></table></div>` : '<p class="muted">No check-ins this month.</p>'}</section>
   ${leaveCover(s, "card")}
   <section class="card"><h2>Patients this month</h2>${s.pids.length ? `<div class="tw"><table class="t"><thead><tr><th scope="col">Patient</th><th scope="col">Therapy</th><th scope="col" class="n">Sessions</th><th scope="col" class="n">Minutes</th><th scope="col">Trend</th></tr></thead><tbody>${s.pids.map(id => { const p = P(id) || {}, ps = s.present.filter(x => x.patientId === id); return `<tr><td><a class="rowlink" href="#patient/${encodeURIComponent(id)}">${esc(p.name || "Unnamed")}</a></td><td>${esc(fieldName(p.field))}</td><td class="n">${ps.length}</td><td class="n">${ps.reduce((a, x) => a + (Number(x.duration) || 0), 0)}</td><td>${trendChip(stats(id, from, to).overall)}</td></tr>`; }).join("")}</tbody></table></div>` : '<p class="muted">No sessions this month.</p>'}</section>
@@ -916,6 +918,7 @@ function ask(title, body, ok = "OK", cancel = "Cancel") {
 
 /* ---------- actions ---------- */
 const ACT = {
+  showKey: el => { const t = store.get("thr/" + el.dataset.id); if (!t?.rec) return; const o = $("#keyOut"); o.textContent = t.rec; o.hidden = false; el.hidden = true; log("key", `Viewed the backup key of ${t.name}`); },
   homeFiles: () => $("#homeFiles")?.click(),
   deskReport: el => {
     const w=el.dataset.week, t=el.dataset.t;

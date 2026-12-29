@@ -76,6 +76,10 @@ After changing files here, ask Claude to update the MotionPlus Records artifact 
 - **Points:** compensated sessions count for the therapist who gave them. A full-day leave is not counted as a day present.
 - **REPORTS Admin** adds compensated reports like weekly PDFs. Their sessions join the colleague's own record of the patient (same name and clinic), and leave and compensation show on Home, Therapists, Activity logs (Leave & compensation tab) and the therapist monthly report.
 
+## Backup key (forgotten passcode)
+
+Each phone makes one backup key (like `K7QM-4TRA`) the first time the passcode is set, shows it once, and keeps it under 🔑 Key in the account menu. It travels inside every weekly PDF, so REPORTS Admin shows it on the therapist's page (hidden until **Show backup key**). If a therapist forgets the passcode, they tap **Use my backup key** on the passcode or lock screen, type the key, and choose a new passcode; their records stay on the phone.
+
 ## Admin app (laptop)
 
 **REPORTS Admin** is a separate app for Dr. Jose and clinic admins: https://josesyson-physio.github.io/REORTS/admin/
