@@ -234,7 +234,7 @@ async function unpack(u8) {
   return d && d.f === "mp-weekly/1" ? d : null;
 }
 async function merge(d, hash, file, u8) {
-  const by = d.by || {}, tname = String(by.name || "Unknown therapist").trim(), ts = slug(tname) || "unknown", at = d.at || new Date().toISOString(), week = d.week;
+  const by = d.by || {}, hit = rosterHit(String(by.name || "").trim()), tname = hit ? hit.name : String(by.name || "Unknown therapist").trim(), ts = slug(tname) || "unknown", at = d.at || new Date().toISOString(), week = d.week;
   const kind = d.kind === "cover" ? "cover" : "weekly", coverFor = String(d.cover?.for || "").trim();
   const W = [["meta/sc", { ...(store.get("meta/sc") || {}), ...(d.sc || {}) }], ["meta/fields", { ...(store.get("meta/fields") || {}), ...(d.fields || {}) }]];
   const th = { ...(store.get("thr/" + ts) || { slug: ts, first: at }) };
@@ -285,6 +285,7 @@ async function importFiles(files) {
       }
       const r = await merge(d, hash, f, u8);
       out.push({ f, st: "g", week: r.week, msg: r.kind === "cover" ? `Compensated report from ${esc(r.tname)} for ${esc(r.coverFor)} · ${plural(r.names.length, "patient")} · week of ${esc(weekLabel(r.week))}` : `${plural(r.names.length, "weekly report")} from ${esc(r.tname)} · ${esc(short(r.clinic))} · week of ${esc(weekLabel(r.week))}${r.nNew ? ` · ${plural(r.nNew, "new patient")}` : ""}`, names: r.names });
+      if (roster() && !rosterHit(r.tname)) out[out.length - 1].msg += ` · <b>${esc(r.tname)} is not on your therapist list</b>: records kept, see Therapists`;
     } catch (e) { out.push({ f, st: "r", msg: "Could not read this file: " + (e.message || e) }); }
   }
   return out;
@@ -329,7 +330,23 @@ addEventListener("hashchange", () => render(true));
 const go = h => { if (location.hash === "#" + h) render(true); else location.hash = h; };
 const greet = () => { const h = new Date().getHours(); return h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening"; };
 const opt = (v, l, sel) => `<option value="${esc(v)}"${String(v) === String(sel) ? " selected" : ""}>${esc(l)}</option>`;
-const therList = () => store.all("thr").sort((a, b) => a.name.localeCompare(b.name));
+/* therapist list by branch: kept only on this laptop (Settings). With a list, only listed therapists appear;
+   a PDF from another name is kept but waits on the Therapists page until it is added */
+const BRANCHES = [
+  { branch: "MotionPlus Rehab · Shimoga", clinics: ["MotionPlus Rehab, Shimoga"] },
+  { branch: "Hyderabad · UniQuorn & Smart Rehab", clinics: ["UniQuorn Pediatric Ability Center, Hyderabad", "UniQuorn EduPlay, Hyderabad", "Smart Rehab, Hyderabad"] },
+  { branch: "Rewire Rehab · Bijapur", clinics: ["Rewire Rehab Centre, Bijapur"] }];
+const roster = () => { const r = store.get("set/roster")?.branches; return Array.isArray(r) && r.some(b => (b.names || []).length) ? r : null; };
+const rosterHit = name => { const r = roster(); if (!r) return null; for (const b of r) for (const n of b.names || []) if (sameName(n, name)) return { name: n, branch: b }; return null; };
+const therList = (all = false) => {
+  const r = roster(), stored = store.all("thr").sort((a, b) => a.name.localeCompare(b.name));
+  if (!r || all) return stored;
+  const out = [], seen = new Set();
+  r.forEach(b => (b.names || []).forEach(n => { const sl = slug(n); if (seen.has(sl)) return; seen.add(sl); const t = store.get("thr/" + sl);
+    out.push({ ...(t || { slug: sl, none: true }), slug: sl, name: n, branch: b.branch, clinics: t?.clinics?.length ? t.clinics : b.clinics }); }));
+  return out;
+};
+const unlisted = () => roster() ? store.all("thr").filter(t => !rosterHit(t.name)) : [];
 const clinicList = () => { const s = new Set(); pats().forEach(p => p.clinic && s.add(p.clinic)); store.all("thr").forEach(t => (t.clinics || []).forEach(c => s.add(c))); return CLINICS.filter(c => s.has(c)).concat([...s].filter(c => !CLINICS.includes(c))); };
 const lastBackup = () => store.get("set/backup")?.at;
 
@@ -585,16 +602,19 @@ function therStats(t, from, to) {
   return { att, attAll, leave, coverGiven: present.filter(s => s.cover), coverGot: got.filter(s => s.attendance === "Present"), ses, present, days: new Set(att.map(a => a.date)).size, avgIn: ins.length ? avg(ins) : null, hours, minutes: present.reduce((m, s) => m + (Number(s.duration) || 0), 0), pids, pts, weeksIn: weeksIn.size, avgPts: pts.length ? avg(pts.map(x => x.total)) : null };
 }
 function vTherapists() {
-  const ts = therList(), m = ym(today()), [from, to] = monthRange(m);
-  if (!ts.length) return `<div class="head"><div><h1>Therapists</h1></div></div><div class="card empty"><h2>No therapists yet</h2><p>Each therapist appears when you add their first weekly PDF.</p><p><a class="btn red" href="#import">Add weekly PDFs</a></p></div>`;
-  return `<div class="head"><div><h1>Therapists</h1><p class="lead">This month so far: ${esc(monthName(m))}. Open a therapist for their logs and monthly report.</p></div><button class="btn" data-act="keysPdf">Backup keys PDF (${ts.filter(t => t.rec).length} of ${ts.length})</button></div>
-  <div class="grid g3">${ts.map(t => { const s = therStats(t, from, to); return `<a class="card" href="#therapist/${encodeURIComponent(t.slug)}" style="text-decoration:none;color:inherit;display:grid;gap:8px">
-    <div class="row between"><h2>${esc(t.name)}</h2><span class="chip">${esc(t.lastAt ? "PDF " + niceS(t.lastAt.slice(0, 10)) : "")}</span></div>
+  const ts = therList(), m = ym(today()), [from, to] = monthRange(m), r = roster(), un = unlisted();
+  if (!ts.length) return `<div class="head"><div><h1>Therapists</h1></div></div><div class="card empty"><h2>No therapists yet</h2><p>Add your therapist list by branch in <a href="#settings">Settings</a>, or import weekly PDFs.</p><p><a class="btn red" href="#settings">Therapist list</a></p></div>`;
+  const card = t => { const s = therStats(t, from, to); return `<a class="card" href="#therapist/${encodeURIComponent(t.slug)}" style="text-decoration:none;color:inherit;display:grid;gap:8px">
+    <div class="row between"><h2>${esc(t.name)}</h2><span class="chip">${esc(t.lastAt ? "PDF " + niceS(t.lastAt.slice(0, 10)) : "No PDF yet")}</span></div>
     <p class="muted small" style="margin:0">${esc((t.clinics || []).map(short).join(" · "))}</p>
-    <div class="facts" style="margin-top:4px"><div><span>Days present</span>${s.days}</div><div><span>Sessions</span>${s.present.length}</div><div><span>Patients</span>${s.pids.length}</div><div><span>Avg check-in</span>${clock(s.avgIn)}</div></div></a>`; }).join("")}</div>`;
+    <div class="facts" style="margin-top:4px"><div><span>Days present</span>${s.days}</div><div><span>Sessions</span>${s.present.length}</div><div><span>Patients</span>${s.pids.length}</div><div><span>Avg check-in</span>${clock(s.avgIn)}</div></div></a>`; };
+  const groups = r ? r.filter(b => (b.names || []).length).map(b => `<h2 class="brh">${esc(b.branch)} <small>${plural(ts.filter(t => t.branch === b.branch).length, "therapist")}</small></h2><div class="grid g3">${ts.filter(t => t.branch === b.branch).map(card).join("")}</div>`).join("") : `<div class="grid g3">${ts.map(card).join("")}</div>`;
+  return `<div class="head"><div><h1>Therapists</h1><p class="lead">This month so far: ${esc(monthName(m))}. ${r ? "Only the names on your list are shown." : 'Add your list by branch in <a href="#settings">Settings</a> so only your team appears.'}</p></div><div class="row"><a class="btn ghost" href="#settings">Edit list</a><button class="btn" data-act="keysPdf">Backup keys PDF (${ts.filter(t => t.rec).length} of ${ts.length})</button></div></div>
+  ${un.length ? `<section class="card" style="border-left:5px solid var(--yel)"><h2>PDFs from names not on your list</h2><p class="muted">Their records are kept. Add a name only if it is one of your therapists.</p>${un.map(t => `<div class="row" style="margin-top:8px"><b style="min-width:180px">${esc(t.name)}</b><label class="sr" for="ub_${esc(t.slug)}">Branch</label><select id="ub_${esc(t.slug)}" style="width:auto">${r.map((b, i) => opt(i, b.branch, "")).join("")}</select><button class="btn sm" data-act="addListed" data-id="${esc(t.slug)}">Add to list</button></div>`).join("")}</section>` : ""}
+  ${groups}`;
 }
 function vTherapist(sl) {
-  const t = store.get("thr/" + sl);
+  const t = therList().find(x => x.slug === sl) || store.get("thr/" + sl);
   if (!t) return `<p><a href="#therapists">← All therapists</a></p><div class="card empty"><h2>Therapist not found</h2></div>`;
   const months = idx().months, m = UI.thMonth && months.includes(UI.thMonth) ? UI.thMonth : months[0] || ym(today()), [from, to] = monthRange(m), s = therStats(t, from, to);
   return `<p><a href="#therapists">← All therapists</a></p>
@@ -862,9 +882,12 @@ function vSettings() {
     $("#setF").onsubmit = async e => {
       e.preventDefault();
       const clinics = {}; CLINICS.forEach((c, i) => { clinics[c] = { address: $("#ca" + i).value.trim(), phone: $("#cp" + i).value.trim() }; });
+      await store.put("set/roster", { branches: BRANCHES.map((b, i) => ({ ...b, names: [...new Set($("#rs" + i).value.split("\n").map(x => x.trim()).filter(Boolean))] })) });
       await store.putMany([["set/admin", { name: $("#sName").value.trim() || "Dr. Jose", title: $("#sTitle").value.trim() }], ["set/ui", { size: $("#sSize").value, theme: $("#sTheme").value, lock: Number($("#sLock").value) }], ["set/clinics", clinics]]);
       applyUI(); log("edit", "Settings saved"); toast("Settings saved"); render();
     };
+    $("#rsLoad").onclick = () => $("#rsFile").click();
+    $("#rsFile").onchange = async e => { const f = e.target.files?.[0]; e.target.value = ""; if (!f) return; try { const j = JSON.parse(await f.text()); if (j.format !== "reports-roster/1") throw 0; BRANCHES.forEach((b, i) => { const m = (j.branches || []).find(x => x.branch === b.branch); if (m) $("#rs" + i).value = (m.names || []).join("\n"); }); toast("List loaded. Check it, then Save settings"); } catch { toast("This is not a therapist list file"); } };
     $("#rsF").onchange = e => { const f = e.target.files?.[0]; e.target.value = ""; if (f) restore(f); };
   };
   return `<div class="head"><div><h1>Settings</h1><p class="lead">Names on reports, clinic details, display and backups.</p></div></div>
@@ -874,6 +897,9 @@ function vSettings() {
       <div class="f"><label for="sTitle">Title (optional)</label><input id="sTitle" value="${esc(a.title)}" aria-describedby="sTitleH"><small id="sTitleH" class="hint">Shown after your name where you sign reports. Leave it empty to show only your name.</small></div></section>
     <section class="card"><h2>Clinic details on letterheads</h2><p class="muted">Shown under each clinic's name at the top of its reports.</p>
       <div class="grid" style="margin-top:10px">${CLINICS.map((c, i) => `<div class="grid g2" style="align-items:end"><div class="f"><label for="ca${i}">${esc(c)}: address</label><input id="ca${i}" value="${esc(cl[c]?.address || "")}" placeholder="Address"></div><div class="f"><label for="cp${i}">Phone</label><input id="cp${i}" value="${esc(cl[c]?.phone || "")}" placeholder="Phone number"></div></div>`).join("")}</div></section>
+    <section class="card"><h2>Therapist list by branch</h2><p class="muted">One name per line. Only these therapists appear in REPORTS Admin; a PDF from any other name waits on the Therapists page until you add it. The list stays on this laptop.</p>
+      <div class="grid g3" style="margin-top:10px">${BRANCHES.map((b, i) => `<div class="f"><label for="rs${i}">${esc(b.branch)}</label><textarea id="rs${i}" rows="7">${esc(((store.get("set/roster")?.branches || [])[i]?.names || []).join("\n"))}</textarea></div>`).join("")}</div>
+      <p style="margin-top:10px"><button type="button" class="btn ghost" id="rsLoad">Load list file</button><input type="file" id="rsFile" accept=".json,application/json" hidden></p></section>
     <section class="card grid g3"><h2 style="grid-column:1/-1">Display and lock</h2>
       <div class="f"><label for="sSize">Text size</label><select id="sSize">${opt("m", "Normal", u.size)}${opt("l", "Large", u.size)}${opt("xl", "Extra large", u.size)}</select></div>
       <div class="f"><label for="sTheme">Colours</label><select id="sTheme">${opt("system", "Same as this laptop", u.theme)}${opt("light", "Light", u.theme)}${opt("dark", "Dark", u.theme)}</select></div>
@@ -918,6 +944,7 @@ function ask(title, body, ok = "OK", cancel = "Cancel") {
 
 /* ---------- actions ---------- */
 const ACT = {
+  addListed: async el => { const t = store.get("thr/" + el.dataset.id), r = roster(); if (!t || !r) return; const bi = Number($("#ub_" + el.dataset.id).value) || 0; r[bi] = { ...r[bi], names: [...(r[bi].names || []), t.name] }; await store.put("set/roster", { branches: r }); log("edit", `Added ${t.name} to ${r[bi].branch}`); toast(`${t.name} added to ${r[bi].branch}`); render(); },
   keysPdf: () => {
     const ts = therList();
     $("#print").innerHTML = `<article class="doc">${letterhead("")}<h1>Therapist backup keys</h1><p>For a forgotten app passcode: on the phone tap <b>Use my backup key</b>, type the key, then choose a new passcode. Keep this sheet private.</p>

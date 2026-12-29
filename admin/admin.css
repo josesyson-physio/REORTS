@@ -341,3 +341,4 @@ progress::-webkit-progress-value{background:#20aa92;border-radius:6px}
 .doc h3{font-size:10pt;color:#14204a;margin:10px 0 4px}
 .doc .cvl{margin:6px 0 2px;padding:5px 8px;border-left:3px solid #f2b705;background:#fff9e6;font-size:9.5pt}
 .keyc code.key{display:inline-block;margin-left:12px;font:800 1.4rem/1 ui-monospace,Menlo,monospace;letter-spacing:.12em;padding:8px 12px;border:1px dashed var(--line);border-radius:10px}
+.brh{margin:22px 0 10px;font-size:1.15rem}.brh small{font-weight:500;color:var(--mute);margin-left:6px}

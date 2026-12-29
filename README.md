@@ -88,6 +88,7 @@ Each phone quietly makes one backup key (like `K7QM-4TRA`) when the passcode is 
 - **Collect reports:** every weekly PDF a therapist shares on WhatsApp also carries that week's records (patients, sessions, weekly notes, check-ins and points), packed invisibly inside the PDF. Download the PDFs from WhatsApp on the laptop and drop them into **Import PDFs**. The same file is never added twice.
 - **Report builder:** monthly progress reports, discharge summaries, progress reports for any dates, attendance summaries, therapist monthly reports and clinic monthly summaries, with the clinic letterhead. Edit any highlighted text, then **Print or save as PDF**. Saved copies stay in the *Report builder*.
 - **Activity logs:** attendance (check-in/out), sessions, weekly PDFs received and admin activity, each downloadable as a spreadsheet (CSV).
+- **Therapist list by branch:** Settings → *Therapist list by branch* (type names or load a list file). Only listed therapists appear; a PDF from another name keeps its records but waits on the Therapists page until you add it. The list stays on the laptop, not in this repo.
 - **Privacy:** records stay only on that laptop (browser storage), behind a passcode with an automatic lock. Nothing is uploaded and there is no AI. Use **Settings → Download backup** every week.
 
 Admin files: `admin/index.html`, `admin/admin.css`, `admin/admin.js`, `admin/sw.js`, `admin/manifest.webmanifest`, `admin/icons/`. The PDF data is written by `pdf.js` (`MPDATA` in the PDF keywords).
