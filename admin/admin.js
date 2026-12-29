@@ -499,6 +499,9 @@ function leaveDays(from, to) {
   return [...out.values()].sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name));
 }
 const clinicsOfT = sl => therList().find(t => t.slug === sl)?.clinics || store.get("thr/" + sl)?.clinics || [];
+/* how far apart two codes are, reading O as 0 and I or l as 1 (common typing slips) */
+const codeGap = (x, y) => { const a = slug(x).replace(/o/g, "0").replace(/[il]/g, "1"), b = slug(y).replace(/o/g, "0").replace(/[il]/g, "1"); const d = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) { let p = d[0]; d[0] = i; for (let j = 1; j <= b.length; j++) { const t = d[j]; d[j] = Math.min(d[j] + 1, d[j - 1] + 1, p + (a[i - 1] === b[j - 1] ? 0 : 1)); p = t; } } return d[b.length]; };
 const looseCovers = () => { const I = idx(); return store.all("pat").filter(c => c.coverOnly && !I.link.has(c.id) && c.linkTo !== "none"); };
 /* checks so that no session is lost when someone is on leave */
 function coverChecks(from, to) {
@@ -990,10 +993,11 @@ function vLeave() {
     return "";
   };
   const joinHTML = c => {
-    const forN = coverForOf(c), opts = pats().filter(o => !o.coverOnly && (!c.clinic || !o.clinic || o.clinic === c.clinic)).sort((a, b) => (therapistsOf(b).some(t => sameName(t, forN)) - therapistsOf(a).some(t => sameName(t, forN))) || dn(a).localeCompare(dn(b)));
+    const forN = coverForOf(c), mine = o => therapistsOf(o).some(t => sameName(t, forN)), opts = pats().filter(o => !o.coverOnly && (!c.clinic || !o.clinic || o.clinic === c.clinic)).sort((a, b) => (mine(b) - mine(a)) || dn(a).localeCompare(dn(b)));
+    const best = opts.map(o => [o, codeGap(o.name, c.name) - (mine(o) ? .5 : 0)]).sort((a, b) => a[1] - b[1])[0]?.[0];
     const ds = (I.own.get(c.id) || []).map(s => s.date), waitW = ds.length && addDays(monday(ds[ds.length - 1]), 13) >= now;
     return `<li><div><b>${esc(dn(c))}</b> · seen by ${esc([...new Set((I.own.get(c.id) || []).map(s => s.therapist).filter(Boolean))].join(", ") || "a colleague")} while compensating for ${esc(forN)}<small>${plural(ds.length, "session")}${ds.length ? ": " + esc(spans(ds)) : ""}. ${waitW ? `It joins by itself when ${esc(forN)}'s weekly PDF for this patient arrives, or join it now.` : "Choose the patient it belongs to."}</small></div>
-      <div class="row"><label class="sr" for="jn_${esc(c.id)}">Patient</label><select id="jn_${esc(c.id)}" style="width:auto;max-width:280px">${opts.map(o => opt(o.id, `${dn(o)}${pSub(o) ? " (" + pSub(o) + ")" : ""} · ${therapistsOf(o).join(", ")}`, "")).join("")}${opt("none", "Keep as a separate patient", "")}</select><button class="btn sm" data-act="join" data-id="${esc(c.id)}">Join</button></div></li>`;
+      <div class="row"><label class="sr" for="jn_${esc(c.id)}">Patient</label><select id="jn_${esc(c.id)}" style="width:auto;max-width:280px">${opts.map(o => opt(o.id, `${dn(o)}${pSub(o) ? " (" + pSub(o) + ")" : ""} · ${therapistsOf(o).join(", ")}`, best?.id || "")).join("")}${opt("none", "Keep as a separate patient", "")}</select><button class="btn sm" data-act="join" data-id="${esc(c.id)}">Join</button></div></li>`;
   };
   const m = ym(w), [mf, mt] = monthRange(m), reg = leaveDays(mf, mt);
   return `<div class="head"><div><span class="eyebrow">LEAVE &amp; COVER</span><h1>Leave &amp; cover</h1><p class="lead">Who is on leave, who compensated, and checks so that no session is missed.</p></div>
