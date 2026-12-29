@@ -569,3 +569,15 @@ ol.fsteps{margin:6px 0 10px;padding-left:20px;display:grid;gap:4px}
 @media print{.doc .pn.wl{background:none!important}}
 .jobs .away{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 0 0;padding:10px 14px;border-radius:12px;background:var(--tW);border:1px solid var(--tAb);color:var(--tAi)}
 .jobs .away span:nth-child(2){flex:1}.jobs .away a{font-weight:700}
+/* brain */
+.tile .of{font-size:1rem;font-weight:700;color:var(--mute)}
+.grow{display:block;height:8px;border-radius:999px;background:var(--s1t);margin-top:8px;overflow:hidden}.grow i{display:block;height:100%;background:var(--s1);border-radius:999px}
+.brst{display:flex;flex-wrap:wrap;gap:16px;justify-content:space-between;align-items:flex-start}
+.brst h2{margin:8px 0 4px;font-size:1.25rem;overflow-wrap:anywhere}.brst>div:first-child{flex:1;min-width:280px}
+.brerr{background:var(--tR);color:var(--tRi);border-radius:10px;padding:8px 12px;margin-top:8px}
+ol.brsteps{margin:8px 0 14px;padding-left:22px;display:grid;gap:8px}
+.brsteps code,.brst code{font:600 .88em ui-monospace,Menlo,monospace;background:var(--soft);border:1px solid var(--line);border-radius:6px;padding:1px 6px}
+.brl ul{margin:6px 0 0;padding-left:20px;display:grid;gap:4px}
+.brl{border-top:5px solid var(--grn)}.brl.no{border-top-color:var(--red)}
+pre.brpre{white-space:pre-wrap;word-break:break-word;font:.84rem/1.5 ui-monospace,Menlo,Consolas,monospace;background:var(--soft);border:1px solid var(--line);border-radius:12px;padding:14px;max-height:420px;overflow:auto;margin:10px 0 0}
+.tile b small.of{display:inline;margin:0 0 0 4px;font-size:1rem}

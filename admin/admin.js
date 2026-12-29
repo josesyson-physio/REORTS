@@ -95,8 +95,8 @@ const LOCK = { on: true, last: Date.now(), tries: 0, wait: 0 };
 ["pointerdown", "keydown", "wheel", "touchstart"].forEach(ev => addEventListener(ev, () => { LOCK.last = Date.now(); }, { passive: true }));
 setInterval(() => { if (!LOCK.on && Date.now() - LOCK.last > (setting("ui", { lock: 10 }).lock || 10) * 60000) lock(); }, 15000);
 const gate = $("#gate"), gateF = $("#gateF"), gateMsg = $("#gateMsg"), appEl = $("#app");
-function lock() { LOCK.on = true; toastEl.classList.remove("on"); if($("#dlg").open) $("#dlg").close("no"); appEl.hidden = true; appEl.inert = true; showGate("unlock"); }
-function unlock() { LOCK.on = false; LOCK.last = Date.now(); gate.hidden = true; appEl.hidden = false; appEl.inert = false; render(true); setTimeout(() => scanFolder(), 600); }
+function lock() { LOCK.on = true; VAULT = null; clearTimeout(BR.t); toastEl.classList.remove("on"); if($("#dlg").open) $("#dlg").close("no"); appEl.hidden = true; appEl.inert = true; showGate("unlock"); }
+function unlock() { LOCK.on = false; LOCK.last = Date.now(); gate.hidden = true; appEl.hidden = false; appEl.inert = false; render(true); setTimeout(() => scanFolder(), 600); const bl = brainCfg().last?.at; if (!bl || Date.now() - new Date(bl) > 20 * 36e5) scheduleBrain(4000); }
 function showGate(mode) {
   gate.hidden = false; gateMsg.textContent = ""; gateF.dataset.mode = mode;
   const a = admin();
@@ -123,10 +123,11 @@ gateF.addEventListener("submit", async e => {
     if (!name) return bad("Type your name.");
     if (!okPin(a)) return bad("Use 4 to 12 digits.");
     if (a !== b) return bad("The two passcodes don't match.");
-    await store.put("set/admin", { ...admin(), name }); await setPin(a); log("lock", "Passcode set up"); unlock(); return;
+    await store.put("set/admin", { ...admin(), name }); await setPin(a); VAULT = await vaultKey(a).catch(() => null); log("lock", "Passcode set up"); unlock(); return;
   }
   if (Date.now() < LOCK.wait) return bad("Too many tries. Wait 30 seconds.");
-  if (await checkPin($("#gPin").value.trim())) { LOCK.tries = 0; unlock(); }
+  const pin = $("#gPin").value.trim();
+  if (await checkPin(pin)) { LOCK.tries = 0; VAULT = await vaultKey(pin).catch(() => null); unlock(); }
   else { if (++LOCK.tries >= 5) { LOCK.tries = 0; LOCK.wait = Date.now() + 30000; } $("#gPin").value = ""; bad("Wrong passcode."); }
 });
 gate.addEventListener("click", async e => {
@@ -329,7 +330,7 @@ function lineChart(series, labels, { h = 170, max = 100, min = 0, unit = "%", ti
 const UI = { cClinic: "", lvWeek: "", imp: null, pq: "", pclinic: "", pther: "", pfield: "", pstat: "active", week: "", logTab: "att", logMonth: "", logTher: "", logClinic: "", thMonth: "", rType: "monthly", rMonth: "", rFrom: "", rTo: "", rClinic: "", rTher: "", rPick: null };
 let VIEW = { refresh: null };
 let EDIT = null;
-const routes = { home: vHome, import: vImport, clinical: vClinical, leave: vLeave, patients: vPatients, patient: vPatient, therapists: vTherapists, therapist: vTherapist, reports: vReports, editor: vEditor, logs: vLogs, settings: vSettings };
+const routes = { home: vHome, import: vImport, clinical: vClinical, leave: vLeave, brain: vBrain, patients: vPatients, patient: vPatient, therapists: vTherapists, therapist: vTherapist, reports: vReports, editor: vEditor, logs: vLogs, settings: vSettings };
 let LASTR = "";
 function render(focus) {
   if (LOCK.on) return;
@@ -622,6 +623,7 @@ function jobsHTML(w, wait) {
     [rev ? `${plural(rev, "doctor's review", "doctor's reviews")} due` : "Doctor's reviews up to date", "Every 3 weeks of continued care", rev, `<a class="btn sm" href="#clinical/records">Open</a>`],
     ...(dis ? [[`${plural(dis, "discharge summary", "discharge summaries")} to give`, "Patients you marked discharged", dis, `<button class="btn sm" data-act="rtype" data-t="discharge">Make</button>`]] : []),
     ...(dd >= 26 || dd <= 5 ? [[`Monthly reports for ${monthName(mm)}`, "One report per patient", 1, `<button class="btn sm" data-act="quickMonthly" data-m="${mm}">Make</button>`]] : []),
+    ...(brainOn() ? (() => { const bL = brainCfg().last, bE = brainCfg().err, old = !bL || Date.now() - new Date(bL.at) > 7 * 864e5; return [[bE ? "Brain update failed" : old ? "Update the brain" : "Brain is up to date", bE ? "Open Brain to see why" : bL ? "Last update " + nice(bL.at.slice(0, 10)) : "Not updated yet", bE || old ? 1 : 0, `<a class="btn sm" href="#brain">Open</a>`]]; })() : []),
     [stale ? "Back up this laptop" : "Backed up this week", lb ? "Last backup " + nice(lb.slice(0, 10)) : "No backup yet", stale ? 1 : 0, `<button class="btn sm" data-act="backup" data-pdf="1">Back up now</button>`]
   ];
   const todo = J.filter(j => j[2]).length, away = leaveDays(today(), today()).filter(l => !c || clinicsOfT(l.slug).includes(c));
@@ -754,6 +756,7 @@ async function doImport(files) {
   if (location.hash !== "#import") go("import"); else render();
   const ok = res.filter(r => r.st === "g").length;
   toast(ok ? `Added ${plural(ok, "PDF")}` : "Nothing new was added");
+  if (ok) scheduleBrain();
 }
 /* drag and drop anywhere */
 let dragN = 0;
@@ -1014,6 +1017,58 @@ function vLeave() {
   <section class="card"><div class="row between"><h2>Leave in ${esc(monthName(m))}</h2><a href="#logs" data-act="logTab" data-t="cover">Full log →</a></div>
     ${reg.length ? `<div class="tw" style="margin-top:10px"><table class="t"><thead><tr><th scope="col">Date</th><th scope="col">Therapist</th><th scope="col">Leave</th><th scope="col">Compensated by</th><th scope="col">Note</th><th scope="col">Recorded</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>${reg.map(l => `<tr><td>${esc(dayName(l.date))} ${esc(nice(l.date))}</td><td>${esc(l.name)}</td><td>${l.kind === "half" ? "Half day" : "Full day"}</td><td>${esc(l.by || "—")}</td><td>${esc(l.note || "")}</td><td>${l.src === "phone" ? "Phone" : l.src === "both" ? "Phone and you" : "You, here"}</td><td>${l.src !== "phone" ? `<button class="btn sm ghost" data-act="delNote" data-k="${esc(l.date + "_" + l.slug)}">Remove note</button>` : ""}</td></tr>`).join("")}</tbody></table></div>` : '<p class="muted">No leave this month.</p>'}
   </section>`;
+}
+
+/* ---------- Brain page ---------- */
+function vBrain() {
+  const B = brainCfg(), on = brainOn(), last = B.last, I = idx();
+  const pool = pats().filter(p => (!p.coverOnly || p.linkTo === "none") && sessOf(p.id).length), okC = p => !!(p.consent || p.paperConsent);
+  const inc = pool.filter(p => B.noConsent || okC(p)), noC = pool.length - pool.filter(okC).length, loose = looseCovers().length;
+  const months = new Set(), nS = inc.reduce((t, p) => { const s = sessOf(p.id); s.forEach(x => months.add(ym(x.date))); return t + s.length; }, 0);
+  const nW = inc.reduce((t, p) => t + Object.keys(I.wk.get(p.id) || {}).length, 0), mN = months.size, pct = Math.min(100, Math.round(mN * 100 / 6));
+  VIEW.after = () => {
+    const sel = $("#brPv"); if (!sel) return;
+    const show = async () => { const box = $("#brPre"); box.textContent = "Preparing…"; try { const r = await buildBrain(sel.value); box.textContent = Object.values(r.files)[0] || "Nothing to send for this patient."; } catch (e) { box.textContent = "Could not prepare the preview: " + (e.message || e); } };
+    sel.onchange = show; show();
+  };
+  const after0 = VIEW.after;
+  VIEW.after = () => { after0();
+    [["#brNotes", "notes"], ["#brNoC", "noConsent"], ["#brAuto", "auto"]].forEach(([q, k]) => { const el = $(q); if (el) el.onchange = async () => { await saveBrain({ [k]: el.checked }); log("brain", `Brain choice changed: ${k} ${el.checked ? "on" : "off"}`); toast("Saved. The brain follows this at its next update"); render(); scheduleBrain(1500); }; });
+  };
+  const ago = iso => { const m = Math.round((Date.now() - new Date(iso)) / 60000); return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : nice(iso.slice(0, 10)); };
+  const status = on ? `<div class="brst"><div><span class="chip g">✓ Private repository</span><h2>${esc(B.repo)}</h2>
+      <p class="muted">${BR.busy ? "Updating now…" : last ? `Last update ${esc(ago(last.at))}${last.changed ? ` · ${plural(last.changed, "file")} changed` : " · nothing new"}` : "Not updated yet"}. ${B.auto === false ? "Updates only when you press the button." : "Updates by itself after new PDFs are added, while REPORTS Admin is unlocked."}</p>
+      ${B.err ? `<p class="brerr" role="alert"><b>Last try failed:</b> ${esc(B.err)}</p>` : ""}</div>
+      <div class="row"><button class="btn primary" data-act="brainSync"${BR.busy ? " disabled" : ""}>Update the brain now</button><a class="btn" href="https://github.com/${esc(B.repo)}" target="_blank" rel="noopener">Open on GitHub</a><button class="btn ghost" data-act="brainOff">Disconnect</button></div></div>
+      ${B.err && /token/i.test(B.err) ? `<div class="grid g2 brf" style="margin-top:14px"><div class="f"><label for="brTok">New access token</label><input id="brTok" type="password" autocomplete="off" spellcheck="false" placeholder="github_pat_…"></div><div class="f" style="align-content:end"><input type="hidden" id="brRepo" value="${esc(B.repo)}"><button class="btn" data-act="brainConnect">Save the new token</button></div></div>` : ""}`
+    : `<h2>Connect your private repository</h2>
+      <ol class="brsteps">
+        <li><b>Make the repository.</b> On github.com press <b>New repository</b>, name it <code>motionplus-brain</code> and choose <b>Private</b>.</li>
+        <li><b>Make an access token.</b> GitHub → Settings → Developer settings → Personal access tokens → <b>Fine-grained tokens</b> → Generate new token. Repository access: <b>Only select repositories</b> → motionplus-brain. Permissions → <b>Contents: Read and write</b>. Generate, then copy it.</li>
+        <li><b>Paste both here</b> and press Connect. The token is locked with your REPORTS Admin passcode and stays on this laptop. Never send it on WhatsApp or in a chat.</li>
+      </ol>
+      <div class="grid g2 brf"><div class="f"><label for="brRepo">Repository (owner/name)</label><input id="brRepo" autocomplete="off" spellcheck="false" placeholder="josesyson-physio/motionplus-brain" value="${esc(B.repo || "")}"></div>
+      <div class="f"><label for="brTok">Access token</label><input id="brTok" type="password" autocomplete="off" spellcheck="false" placeholder="github_pat_…"></div></div>
+      <p class="row" style="margin-top:12px"><button class="btn primary" data-act="brainConnect"${BR.busy ? " disabled" : ""}>Connect</button><span class="muted small">Free. REPORTS Admin refuses a public repository.</span></p>`;
+  return `<div class="head"><div><span class="eyebrow">MOTIONPLUS BRAIN</span><h1>Brain</h1><p class="lead">Your clinics' records without names, kept in your own private GitHub repository that only you can open. After six months it becomes a second brain beside Learn Anywhere: real outcomes from MotionPlus patients, ready for study, teaching and your physio AI.</p></div></div>
+  <div class="tiles">
+    <div class="tile"><span>Patients in the brain</span><b>${inc.length}</b><small>${noC && !B.noConsent ? `${noC} left out: no consent recorded` : "all with records"}</small></div>
+    <div class="tile" style="--c:var(--grn)"><span>Sessions</span><b>${nf(nS)}</b><small>${plural(nW, "weekly note")}</small></div>
+    <div class="tile" style="--c:var(--sky)"><span>Months of records</span><b>${mN}<small class="of"> of 6</small></b><span class="grow" role="img" aria-label="${mN} of 6 months"><i style="width:${pct}%"></i></span><small>${mN >= 6 ? "Ready to use as a second brain" : `${plural(Math.max(0, 6 - mN), "month")} to go`}</small></div>
+  </div>
+  <section class="card brs">${status}</section>
+  <div class="grid g2" style="margin-top:18px">
+    <section class="card brl"><h2>What goes to the brain</h2><ul><li>Age, sex, therapy, clinic, diagnosis and goals</li><li>Every session: attendance, minutes, scores, pain, status, therapy given and exercises</li><li>Weekly notes: functional change, barriers, plan, handover</li><li>The month and the <b>day in care</b> (day 0 is the first session)</li><li>Random IDs for patients and therapists</li></ul></section>
+    <section class="card brl no"><h2>What never leaves this laptop</h2><ul><li>Patient names (also the ones you type here)</li><li>Patient codes and case numbers</li><li>Dates of birth and exact dates</li><li>Phone numbers and emails, even inside notes</li><li>Therapists' and doctors' names, admin notes, the PDFs</li><li>The key behind the random IDs</li></ul></section>
+  </div>
+  <section class="card"><h2>Choices</h2>
+    <label class="ck"><input type="checkbox" id="brNotes"${B.notes !== false ? " checked" : ""}> Include therapists' notes, with names, phone numbers, emails and dates removed</label>
+    <label class="ck"><input type="checkbox" id="brNoC"${B.noConsent ? " checked" : ""}> Also include patients with no consent recorded <span class="muted small">(${plural(noC, "patient")} now)</span></label>
+    <label class="ck"><input type="checkbox" id="brAuto"${B.auto !== false ? " checked" : ""}> Update by itself after new PDFs are added</label>
+    <p class="hint">Inside notes, REPORTS Admin removes the names it knows (the name you save on the patient's page, staff names), any “Dr. …”, and a name after words like mother, father, Mr or Mrs. Other names typed by therapists can still slip through: save each patient's name here, or switch notes off.${loose ? ` ${plural(loose, "compensated record")} will join once matched on <a href="#leave">Leave &amp; cover</a>.` : ""}</p></section>
+  <section class="card"><div class="row between"><h2>See exactly what is sent</h2><div class="row"><label for="brPv" class="sr">Patient</label><select id="brPv" style="width:auto;max-width:320px">${inc.map(p => opt(p.id, dn(p) + (pSub(p) ? ` (${pSub(p)})` : ""), inc[0]?.id)).join("")}</select></div></div>
+    ${inc.length ? `<p class="muted small">The case file for one patient, as it appears in the brain. The name in the list above stays here.</p><pre class="brpre" id="brPre" tabindex="0" aria-live="polite"></pre>` : `<p class="muted">No patients to send yet${noC ? ": none have consent recorded" : ""}.</p>`}</section>
+  <section class="card"><h2>Keep a copy without GitHub</h2><p>Download the same files as a ZIP and keep it in your own private drive.</p><button class="btn" data-act="brainZip"${inc.length ? "" : " disabled"}>Download the brain (ZIP)</button></section>`;
 }
 
 const PNAMES = { improve: "Improvement", punctual: "Punctuality", regular: "Regular records", therapy: "Therapy time", patients: "Patients", learn: "Learning" };
@@ -1296,7 +1351,7 @@ function logRows(tab, from, to) {
     return { head: ["Date", "Therapist", "What", "Details"], rows: rows.map(r => r.slice(1)) };
   }
   if (tab === "pdf") return { head: ["File", "Added", "From", "Clinic", "Week", "Reports"], rows: store.all("pkt").sort((a, b) => b.added.localeCompare(a.added)).map(k => [`<button class="btn sm" data-act="openPdf" data-h="${esc(k.hash)}">Open</button> ${esc(k.file)}`, `${nice(k.added.slice(0, 10))} ${hm(k.added)}`, k.kind === "cover" ? `${k.by} (compensated for ${k.coverFor})` : k.by, short(k.clinic), weekLabel(k.week), k.names.join(", ")]) };
-  return { head: ["When", "What", "Details"], rows: store.all("log").sort((a, b) => b.at.localeCompare(a.at)).map(l => [`${nice(l.at.slice(0, 10))} ${hm(l.at)}`, ({ import: "PDF added", print: "Printed", save: "Saved", edit: "Edited", discharge: "Discharged", backup: "Backup", restore: "Restore", lock: "Passcode", review: "Reviewed", leave: "Leave", folder: "Folder", key: "Backup key" })[l.t] || l.t, l.text]) };
+  return { head: ["When", "What", "Details"], rows: store.all("log").sort((a, b) => b.at.localeCompare(a.at)).map(l => [`${nice(l.at.slice(0, 10))} ${hm(l.at)}`, ({ import: "PDF added", print: "Printed", save: "Saved", edit: "Edited", discharge: "Discharged", backup: "Backup", restore: "Restore", lock: "Passcode", review: "Reviewed", leave: "Leave", folder: "Folder", key: "Backup key", brain: "Brain" })[l.t] || l.t, l.text]) };
 }
 function downloadBlob(blob, name) { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000); }
 function csv() {
@@ -1341,7 +1396,7 @@ function vSettings() {
   <section class="card"><h2>Passcode</h2><p class="muted">The passcode locks this screen. Anyone who can sign in to this laptop could still reach the browser's saved files, so keep the laptop's own login locked too.</p><button class="btn" data-act="changePin">Change passcode</button></section>
   <section class="card"><h2>Backup</h2><p>Records live only on this laptop. Download a backup every week and keep it somewhere safe, such as your own Google Drive. The file holds patient records, so don't share it. ${lb ? `Last backup: <b>${esc(nice(lb.slice(0, 10)))}</b>.` : "<b>No backup yet.</b>"}</p>
     <div class="row"><button class="btn red" data-act="backup" data-pdf="1">Download backup (with PDFs)</button><button class="btn" data-act="backup">Records only (smaller)</button><button type="button" class="btn ghost" data-act="pickRestore">Restore a backup</button><input type="file" id="rsF" accept="application/json,.json" class="sr" tabindex="-1" aria-hidden="true"></div></section>
-  <section class="card"><h2>About</h2><p class="muted">REPORTS Admin reads the weekly PDFs that therapists send from the REPORTS phone app. Nothing is sent anywhere, and there is no AI: the clinical review uses simple rules on your records. Version 2.</p>
+  <section class="card"><h2>About</h2><p class="muted">REPORTS Admin reads the weekly PDFs that therapists send from the REPORTS phone app. Nothing is sent anywhere unless you connect the Brain to your own private GitHub repository; then only records without names go there. There is no AI: the clinical review uses simple rules on your records. Version 2.</p>
     <details><summary>Erase everything on this laptop</summary><p>Removes every record, PDF and setting from this laptop. Download a backup first.</p><div class="row"><label for="eraseT" class="sr">Type ERASE</label><input id="eraseT" placeholder="Type ERASE" style="max-width:220px"><button class="btn red" data-act="erase">Erase</button></div></details></section>`;
 }
 async function backup(withPdf) {
@@ -1376,6 +1431,10 @@ function ask(title, body, ok = "OK", cancel = "Cancel") {
 
 /* ---------- actions ---------- */
 const ACT = {
+  brainConnect: () => connectBrain(),
+  brainSync: () => syncBrain(true),
+  brainOff: async () => { if (!(await ask("Disconnect the brain?", "<p>REPORTS Admin forgets the access token. Everything already in your repository stays there.</p>", "Disconnect"))) return; await saveBrain({ tok: null, err: "" }); log("brain", "Disconnected the brain repository"); toast("Disconnected"); render(); },
+  brainZip: async () => { toast("Preparing the ZIP…"); const r = await buildBrain(); downloadBlob(zipStore(Object.entries(r.files).sort((a, b) => a[0].localeCompare(b[0])).map(([n, t]) => ["motionplus-brain/" + n, t])), `MotionPlus brain ${today()}.zip`); log("brain", `Brain ZIP downloaded (${plural(r.counts.patients, "patient")})`); },
   revFlags: async el => { const p = P(el.dataset.id); if (!p) return; const f = flagsOf(p), until = addDays(today(), 14); if (!f.length) return; await store.putMany(f.map(x => ["rev/" + p.id + "_" + x.k, { k: x.k, at: new Date().toISOString(), until }])); log("review", `Reviewed ${dn(p)}: ${f.map(x => FLAGS[x.k].t).join(", ")}`); toast("Marked reviewed. Hidden for 2 weeks"); render(); },
   chk: async el => { const k = el.dataset.k; await store.put("chk/" + k, { at: new Date().toISOString() }); log("review", `Leave check marked checked: ${k.split("|").slice(0, 2).join(" ")}`); toast("Marked checked"); render(); },
   noteLeave: el => noteLeave(el.dataset || {}),
@@ -1443,7 +1502,9 @@ const ACT = {
     const a = $("#cp0").value.trim(), b = $("#cp1").value.trim(), c = $("#cp2").value.trim();
     if (!(await checkPin(a))) return toast("The current passcode is wrong.");
     if (!okPin(b) || b !== c) return toast("New passcode: 4–12 digits, typed the same twice.");
-    await setPin(b); log("lock", "Passcode changed"); toast("Passcode changed");
+    const BB = store.get("set/brain"); let tk = null; if (BB?.tok) { try { tk = await unseal(BB.tok, await vaultKey(a)); } catch {} }
+    await setPin(b); VAULT = await vaultKey(b); if (tk) await saveBrain({ tok: await seal(tk) });
+    log("lock", "Passcode changed"); toast("Passcode changed");
   },
   erase: async () => { if ($("#eraseT").value.trim() !== "ERASE") return toast("Type ERASE in capitals to confirm."); await store.clear(); dirty(); EDIT = null; location.hash = "home"; showGate("create"); appEl.hidden = true; LOCK.on = true; }
 };
@@ -1469,6 +1530,248 @@ document.addEventListener("keydown", e => {
   if (e.key === "/" && !/input|textarea|select/i.test(document.activeElement?.tagName || "") && !document.activeElement?.isContentEditable) { const q = $("#q"); if (q) { e.preventDefault(); q.focus(); } }
 });
 $("#lockB").onclick = () => lock();
+
+/* ---------- MotionPlus brain: the records without names, in your own private GitHub repository ----------
+   Leaves this laptop: age, sex, therapy, clinic, diagnosis, goals, scores, pain, attendance, minutes,
+   activities, exercises and notes with names removed, by month and day in care.
+   Never leaves: names, patient codes, case numbers, dates of birth, exact dates, phone numbers, emails,
+   admin notes, therapists' names (random IDs instead), the PDFs. The key behind the random IDs stays here. */
+const brainCfg = () => setting("brain", { repo: "", branch: "", notes: true, noConsent: false, auto: true });
+const saveBrain = patch => store.put("set/brain", { ...(store.get("set/brain") || {}), ...patch });
+const escRe = s => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const hex = u => [...new Uint8Array(u)].map(b => b.toString(16).padStart(2, "0")).join("");
+async function brainSalt() { const B = store.get("set/brain") || {}; if (B.salt) return B.salt; const salt = hex(crypto.getRandomValues(new Uint8Array(32))); await saveBrain({ salt }); return salt; }
+async function idMaker(salt) {
+  const k = await crypto.subtle.importKey("raw", enc8.encode(salt), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]), memo = new Map();
+  return async (kind, v, n) => { const key = kind + "|" + v; if (!memo.has(key)) memo.set(key, (kind === "p" ? "P-" : "T-") + hex(await crypto.subtle.sign("HMAC", k, enc8.encode(key))).slice(0, n).toUpperCase()); return memo.get(key); };
+}
+/* a capitalised name after a family or title word ("Mother <name>", "Mrs. <name>") is a name too */
+const REL = new RegExp(`\\b(${["mother", "father", "mom", "mum", "dad", "amma", "appa", "brother", "sister", "grandmother", "grandfather", "grandma", "grandpa", "aunty", "aunt", "uncle", "wife", "husband", "son", "daughter", "guardian", "caretaker", "nanny", "teacher", "mr", "mrs", "ms", "miss", "shri", "smt", "sri"].map(w => `[${w[0].toUpperCase()}${w[0]}]${w.slice(1)}`).join("|")})\\.?\\s+[A-Z][a-z'’-]+(?:\\s+[A-Z][a-z'’-]+)?`, "g");
+/* removes the patient's name and code, staff names, doctors, phone numbers, emails and dates from free text */
+function scrubber(p, staff) {
+  const pt = new Set(), st = new Set(), words = (s, set) => String(s || "").replace(/^\s*dr\.?\s*/i, "").split(/[\s.,;:()'"\/-]+/).filter(w => w.length >= 3 && !/^dr$/i.test(w)).forEach(w => set.add(w));
+  words(realOf(p), pt); if (!isCode(p.name)) words(p.name, pt); staff.forEach(n => words(n, st));
+  const codes = [isCode(p.name) ? p.name : "", p.caseId].map(x => String(x || "").trim()).filter(x => x.length >= 2);
+  const re = set => { const a = [...set].filter(w => /^[\x20-\x7e]+$/.test(w)), b = [...set].filter(w => !/^[\x20-\x7e]+$/.test(w)); return [a.length ? new RegExp(`\\b(?:${a.map(escRe).join("|")})\\b`, "gi") : null, b.length ? new RegExp(b.map(escRe).join("|"), "g") : null]; };
+  const [pa, pb] = re(pt), [ta, tb] = re(st);
+  return t => {
+    let s = String(t ?? "").trim(); if (!s) return "";
+    s = s.replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, "[email]").replace(/\+?\d[\d\s-]{8,}\d/g, m => m.replace(/\D/g, "").length >= 10 ? "[phone]" : m)
+      .replace(/\b\d{4}-\d{1,2}-\d{1,2}\b|\b\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}\b/g, "[date]");
+    codes.forEach(c => { s = s.replace(new RegExp(escRe(c), "gi"), "[patient]"); });
+    s = s.replace(/\bDr\.?\s+[A-Z][\w'-]*(?:\s+[A-Z][\w'-]*)?/g, "[doctor]").replace(REL, (m, r) => r + " [name]");
+    [ta, tb].forEach(r => { if (r) s = s.replace(r, "[therapist]"); }); [pa, pb].forEach(r => { if (r) s = s.replace(r, "[patient]"); });
+    return s;
+  };
+}
+const DXG = [["Cerebral palsy", /cerebral palsy|\bcp\b|diplegi|quadripleg/i], ["Autism", /autis|\basd\b/i], ["Down syndrome", /down'?s? syndrome|trisomy/i], ["Developmental delay", /development(?:al)? delay|\bgdd\b|motor delay/i], ["ADHD", /adhd|attention deficit/i],
+  ["Stroke", /stroke|\bcva\b|hemipare|hemipleg/i], ["Spinal cord injury", /spinal cord|\bsci\b|parapleg|tetrapleg/i], ["Parkinson's", /parkinson/i], ["Knee ligament", /\bacl\b|\bpcl\b|ligament/i], ["Osteoarthritis", /osteoarthritis|\boa\b/i],
+  ["Back pain", /back pain|\blbp\b|lumbar|disc/i], ["Neck pain", /neck pain|cervical/i], ["Shoulder", /shoulder|capsulitis|rotator cuff/i], ["Ankle and foot", /ankle|plantar|achilles|foot/i], ["Fracture", /fracture/i]];
+const dxGroup = d => (DXG.find(([, re]) => re.test(d || "")) || ["Other"])[0];
+const sgn = v => v === null || v === undefined ? "–" : (v >= 0 ? "+" : "") + v;
+const lab2 = (sc, v) => has(v) ? label(sc, v) : "–";
+const DAYNAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+/* builds every file of the brain from the records on this laptop */
+async function buildBrain(onlyId) {
+  const B = brainCfg(), mk = await idMaker(await brainSalt()), I = idx(), at = new Date().toISOString();
+  const staff = [...new Set([...store.all("thr").map(t => t.name), ...(roster() || []).flatMap(b => b.names || [])].filter(Boolean))];
+  const pool = pats().filter(p => (!p.coverOnly || p.linkTo === "none") && sessOf(p.id).length), okC = p => !!(p.consent || p.paperConsent);
+  const list = pool.filter(p => (B.noConsent || okC(p)) && (!onlyId || p.id === onlyId));
+  const T = n => n ? mk("t", slug(n), 8) : Promise.resolve("");
+  const files = {}, S = {}, W = {}, A = [], PR = [], acts = {};
+  const jl = a => a.map(o => JSON.stringify(o)).join("\n") + (a.length ? "\n" : "");
+  for (const p of list) {
+    const id = await mk("p", p.id, 10), clean = scrubber(p, staff), ss = sessOf(p.id), d0 = ss[0].date, last = ss[ss.length - 1].date;
+    const day = d => daysBetween(d0, d), wkNo = d => Math.floor(daysBetween(monday(d0), monday(d)) / 7) + 1, meas = measOf(p.id), st = stats(p.id, d0, last);
+    for (const s of ss) {
+      const pct = {}; meas.forEach(m => { const v = norm(m.sc, s.scores?.[m.k]); if (v !== null) pct[m.n] = Math.round(v); });
+      const a = Object.keys(s.acts || {}).filter(k => s.acts[k]); if (s.attendance === "Present") a.forEach(k => { acts[k] = (acts[k] || 0) + 1; });
+      const o = { pid: id, ym: ym(s.date), day: day(s.date), week: wkNo(s.date), weekday: DAYNAMES[parse(s.date).getDay()], therapist: await T(s.therapist), compensating: !!s.cover, attendance: s.attendance || "", minutes: s.attendance === "Present" ? Number(s.duration) || 0 : 0,
+        scores: s.scores || {}, score_pct: pct, avg_pct: round(dayScore(p.id, s)), pain: has(s.pain) ? Number(s.pain) : null, status: s.status || "", activities: a,
+        exercises: (s.exercises || []).filter(x => x.name).map(x => ({ name: clean(x.name), sets: x.sets || "", reps: x.reps || "", hold: x.hold || "", freq: x.freq || "", ...(B.notes && x.remarks ? { cue: clean(x.remarks) } : {}) })) };
+      if (B.notes) o.note = clean([s.remarks, s.actNotes].filter(Boolean).join(" "));
+      (S[o.ym] ||= []).push(o);
+    }
+    const wks = [...Object.values(I.wk.get(p.id) || {}), ...(I.linked.get(p.id) || []).flatMap(c => Object.values(I.wk.get(c) || {}))].sort((a, b) => a._mon.localeCompare(b._mon));
+    const notes = [];
+    for (const w of wks) {
+      const o = { pid: id, ym: ym(w._mon), week: wkNo(w._mon), therapist: await T(w.therapist || w.handoverBy) };
+      if (B.notes) [["overall", w.overall], ["functional", w.functional], ["barriers", w.barriers], ["plan", w.next], ["family_message", w.comments], ["handover", w.handover]].forEach(([k, v]) => { const c = clean(v); if (c) o[k] = c; });
+      const hep = (w.hep || []).filter(x => x.name).map(x => ({ name: clean(x.name), sets: x.sets || "", reps: x.reps || "", hold: x.hold || "", freq: x.freq || "" })); if (hep.length) o.home_programme = hep;
+      if (Object.keys(o).length > 4) { (W[o.ym] ||= []).push(o); notes.push(o); }
+    }
+    (store.get("asm/" + p.id) || []).forEach(x => { const d = String(x.date || x.at || "").slice(0, 10); A.push({ pid: id, tool: x.title || x.tool || "", result: String(x.big ?? x.value ?? ""), ...(B.notes && x.summary ? { summary: clean(x.summary) } : {}), day: /^\d{4}-\d{2}-\d{2}$/.test(d) ? day(d) : null }); });
+    const ch = avg(st.meas.filter(m => m.sc !== "mas" && m.base && m.lastEver).map(m => m.lastEver.v - m.base.v));
+    const P = { pid: id, clinic: short(p.clinic), therapy: fieldName(p.field), age: Number(p.age) || null, sex: p.sex || "", diagnosis: clean(p.diagnosis), condition_group: dxGroup(p.diagnosis), goals: [p.goal1, p.goal2, p.goal3].filter(Boolean).map(clean),
+      sessions_planned_per_week: Number(p.plan) || null, start_month: ym(d0), days_in_care: day(last), injury_to_start_days: /^\d{4}-\d{2}-\d{2}$/.test(p.injuryDate || "") ? daysBetween(p.injuryDate, d0) : null,
+      status: isDischarged(p) ? "discharged" : p.active === false ? "paused" : "active", discharged_day: isDischarged(p) && p.dischargeDate ? day(p.dischargeDate) : null, consent: okC(p), therapists: await Promise.all(therapistsOf(p).map(T)),
+      sessions: ss.length, attended: st.present.length, absent: st.absent.length, cancelled: st.cancelled.length, minutes: st.minutes, attendance_pct: st.attPct,
+      measures: st.meas.filter(m => m.base || m.lastEver).map(m => ({ name: m.n, scale: m.sc, start: m.base?.raw ?? null, start_pct: m.base ? round(m.base.v) : null, latest: m.lastEver?.raw ?? null, latest_pct: m.lastEver ? round(m.lastEver.v) : null, change: m.base && m.lastEver ? round(m.lastEver.v - m.base.v) : null })),
+      change_since_start: round(ch), outcome_last_4_weeks: stats(p.id, addDays(last, -27), last).overall };
+    PR.push(P);
+    const wk = trimWeeks(st.weekly), pw = w => { const v = st.pain.filter(x => x.d >= w.w && x.d <= addDays(w.w, 6)).map(x => x.v); return v.length ? round(avg(v), 1) : "–"; };
+    const L = [`# Case ${id}`, "", `${P.therapy || "Therapy"} · ${P.clinic || "MotionPlus Physio"}`, [P.age ? P.age + " years" : "", P.sex].filter(Boolean).join(", ") + (P.diagnosis ? ` · ${P.diagnosis}` : ""),
+      `Started ${P.start_month} · ${P.days_in_care + 1} days in care · ${P.attended} of ${P.sessions} sessions attended${P.attendance_pct !== null ? ` (${P.attendance_pct}%)` : ""} · ${round(P.minutes / 60, 1)} hours · ${P.status}`, ""];
+    if (P.goals.length) L.push("## Goals", ...P.goals.map((g, i) => `${i + 1}. ${g}`), "");
+    if (P.measures.length) L.push("## Outcome measures", "Scores out of 100, higher is better.", "", "| Measure | Start | Latest | Change |", "|---|---|---|---|", ...P.measures.map(m => `| ${m.name} | ${lab2(m.scale, m.start)} (${m.start_pct ?? "–"}) | ${lab2(m.scale, m.latest)} (${m.latest_pct ?? "–"}) | ${sgn(m.change)} |`), "");
+    if (wk.length) L.push("## Week by week", "", "| Week | Sessions attended | Average score | Pain (0–10) |", "|---|---|---|---|", ...wk.map(w => `| ${wkNo(w.w)} | ${w.n} | ${w.v === null ? "–" : Math.round(w.v)} | ${pw(w)} |`), "");
+    if (st.acts.length) L.push("## Therapy given", st.acts.slice(0, 15).map(([a, n]) => `${a} (${n})`).join(", "), "");
+    if (st.ex.length) L.push("## Latest home programme", ...st.ex.map(x => `- ${clean(x.name)}: ${[x.sets && x.sets + " sets", x.reps && x.reps + " reps", x.hold && x.hold + " s hold", x.freq].filter(Boolean).join(", ") || "as taught"}`), "");
+    if (notes.some(n => n.functional || n.overall || n.barriers || n.plan || n.handover)) L.push("## Therapist notes", ...notes.filter(n => n.functional || n.overall || n.barriers || n.plan || n.handover).map(n => `- Week ${n.week}: ${[n.functional || n.overall, n.barriers && "Barriers: " + n.barriers, n.plan && "Plan: " + n.plan, n.handover && "Handover: " + n.handover].filter(Boolean).join(" · ")}`), "");
+    L.push(`Outcome change since start: ${sgn(P.change_since_start)} points · last 4 weeks: ${P.outcome_last_4_weeks}`, "");
+    files[`cases/${id}.md`] = L.join("\n");
+  }
+  if (onlyId) return { files, counts: {} };
+  const by = key => { const g = {}; PR.forEach(p => { const o = g[p[key] || "Other"] ||= { patients: 0, sessions: 0, attended: 0, minutes: 0, ch: [], per4: [] }; o.patients++; o.sessions += p.sessions; o.attended += p.attended; o.minutes += p.minutes; if (p.change_since_start !== null) { o.ch.push(p.change_since_start); if (p.days_in_care >= 14) o.per4.push(p.change_since_start / ((p.days_in_care + 1) / 28)); } });
+    return Object.fromEntries(Object.entries(g).sort((a, b) => b[1].patients - a[1].patients || a[0].localeCompare(b[0])).map(([k, o]) => [k, { patients: o.patients, sessions: o.sessions, attendance_pct: o.sessions ? Math.round(o.attended * 100 / o.sessions) : null, therapy_hours: round(o.minutes / 60, 1), average_change: o.ch.length ? round(avg(o.ch)) : null, average_change_per_4_weeks: o.per4.length ? round(avg(o.per4), 1) : null }])); };
+  const ins = { therapies: by("therapy"), conditions: by("condition_group"), clinics: by("clinic"), top_activities: Object.entries(acts).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 20).map(([name, sessions]) => ({ name, sessions })) };
+  const months = Object.keys(S).sort(), nS = Object.values(S).reduce((t, a) => t + a.length, 0), nW = Object.values(W).reduce((t, a) => t + a.length, 0);
+  PR.sort((a, b) => a.pid.localeCompare(b.pid)); files["data/patients.jsonl"] = jl(PR);
+  months.forEach(m => { files[`data/sessions/${m}.jsonl`] = jl(S[m].sort((x, y) => x.pid.localeCompare(y.pid) || x.day - y.day)); });
+  Object.keys(W).sort().forEach(m => { files[`data/weeks/${m}.jsonl`] = jl(W[m].sort((x, y) => x.pid.localeCompare(y.pid) || x.week - y.week)); });
+  if (A.length) files["data/assessments.jsonl"] = jl(A.sort((x, y) => x.pid.localeCompare(y.pid) || (x.day ?? 0) - (y.day ?? 0)));
+  files["data/scales.json"] = JSON.stringify({ scales: SC(), therapies: store.get("meta/fields") || {} }, null, 2) + "\n";
+  files["insights/summary.json"] = JSON.stringify(ins, null, 2) + "\n";
+  const tab = (o, first) => [`| ${first} | Patients | Sessions | Attendance | Therapy hours | Average change | Change per 4 weeks |`, "|---|---|---|---|---|---|---|", ...Object.entries(o).map(([k, v]) => `| ${k} | ${v.patients} | ${v.sessions} | ${v.attendance_pct ?? "–"}% | ${v.therapy_hours} | ${sgn(v.average_change)} | ${sgn(v.average_change_per_4_weeks)} |`)].join("\n");
+  files["insights/summary.md"] = [`# What the brain shows so far`, "", `${plural(PR.length, "patient")}, ${plural(nS, "session")} and ${plural(nW, "weekly note")} from ${months[0] || "–"} to ${months[months.length - 1] || "–"}. Change is in points out of 100 on each patient's outcome measures, from the first to the latest score. These are plain averages, a starting point for questions, not proof.`, "",
+    "## By therapy", "", tab(ins.therapies, "Therapy"), "", "## By condition", "", tab(ins.conditions, "Condition"), "", "## By clinic", "", tab(ins.clinics, "Clinic"), "", "## Therapy used most", "", ...ins.top_activities.map(a => `- ${a.name}: ${a.sessions} sessions`), ""].join("\n");
+  const counts = { patients: PR.length, sessions: nS, weeks: nW, assessments: A.length, months, first: months[0] || "", last: months[months.length - 1] || "" };
+  files["README.md"] = brainReadme(counts);
+  files["brain.json"] = JSON.stringify({ format: "motionplus-brain/1", made_by: "REPORTS Admin by MotionPlus Physio", updated: at, patients: counts.patients, sessions: counts.sessions, weekly_notes: counts.weeks, assessments: counts.assessments, months, privacy: "No names, patient codes, case numbers, contact details or exact dates. Patients and therapists have random IDs; the key that links them stays on the REPORTS Admin laptop." }, null, 2) + "\n";
+  return { files, counts, left: pool.length - list.length, at };
+}
+function brainReadme(c) {
+  return `# MotionPlus brain
+
+The clinical records of MotionPlus Physio's clinics, **without names**, collected week by week by REPORTS Admin. It grows into a second brain beside Learn Anywhere: Learn Anywhere holds what the books teach; this holds what happened with real patients in our clinics.
+
+**Keep this repository private.** REPORTS Admin stops sending if it becomes public.
+
+So far: ${plural(c.patients, "patient")}, ${plural(c.sessions, "session")}, ${plural(c.weeks, "weekly note")}${c.first ? `, ${c.first} to ${c.last}` : ""}.
+
+## What is here
+
+| Path | What it holds |
+|---|---|
+| \`cases/P-….md\` | One readable story per patient: goals, outcome measures from start to latest, week by week scores and pain, therapy given, home programme, therapist notes |
+| \`data/patients.jsonl\` | One line per patient: clinic, therapy, age, sex, diagnosis, condition group, goals, days in care, attendance, measures, change since start |
+| \`data/sessions/YYYY-MM.jsonl\` | One line per session: day in care, weekday, therapist ID, attendance, minutes, raw scores and scores out of 100, pain, status, activities, exercises, note |
+| \`data/weeks/YYYY-MM.jsonl\` | Therapists' weekly notes: functional change, barriers, plan, message for the family, handover, home programme |
+| \`data/assessments.jsonl\` | Standardised assessments: tool, result, day in care |
+| \`data/scales.json\` | What every score means (assistance, participation, 1–5, Modified Ashworth, pain) |
+| \`insights/summary.md\` | Plain averages by therapy, condition and clinic, and the therapy used most |
+| \`brain.json\` | Counts and the time of the last update |
+
+## Privacy
+
+- **Never sent:** patient names, patient codes, case numbers, dates of birth, exact dates, phone numbers, emails, admin notes, therapists' names, the weekly PDFs.
+- Patients have IDs like \`P-3F9A12BC0D\` and therapists like \`T-7C21A9E4\`. The key behind them stays on the REPORTS Admin laptop, so nobody can turn an ID back into a person from this repository.
+- Dates are shown as the month and the **day in care** (day 0 is the first session).
+- In notes, the names REPORTS Admin knows (the patient, staff), doctors' names, phone numbers, emails and dates are replaced with [patient], [therapist], [doctor], [phone], [email], [date].
+- By default only patients with consent recorded (on the phone, or a paper form) are included.
+- Old versions stay in the repository's history. To remove everything, delete the repository on GitHub.
+
+## Using it after six months
+
+Open this repository with Claude (or another AI) and ask, for example:
+
+- Which therapies and activities go with the biggest change for children with cerebral palsy in the first 12 weeks?
+- How many weeks does it usually take to reach Supervision on standing balance?
+- Which barriers do therapists note most often when progress stops?
+- How does attendance relate to change per 4 weeks?
+
+Treat every answer as a question to study further: these are records from routine care, not a trial.
+`;
+}
+/* git's own fingerprint of a file, so only changed files are sent */
+async function gitSha(text) { const b = enc8.encode(text), h = enc8.encode(`blob ${b.length}\0`), u = new Uint8Array(h.length + b.length); u.set(h); u.set(b, h.length); return hex(await crypto.subtle.digest("SHA-1", u)); }
+
+/* the GitHub token is locked with a key made from your passcode; it opens only while REPORTS Admin is unlocked */
+let VAULT = null;
+async function vaultKey(pin) {
+  let v = store.get("set/vault"); if (!v?.salt) { v = { salt: b64(crypto.getRandomValues(new Uint8Array(16))) }; await store.put("set/vault", v); }
+  const k = await crypto.subtle.importKey("raw", enc8.encode(pin), "PBKDF2", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey({ name: "PBKDF2", hash: "SHA-256", salt: unb64(v.salt), iterations: 210000 }, k, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+}
+async function seal(text, key = VAULT) { const iv = crypto.getRandomValues(new Uint8Array(12)); return { iv: b64(iv), ct: b64(new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, enc8.encode(text)))) }; }
+async function unseal(box, key = VAULT) { return new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(box.iv) }, key, unb64(box.ct))); }
+
+/* talking to GitHub (free; only your own private repository) */
+async function gh(tok, path, method = "GET", body) {
+  let r;
+  try { r = await fetch("https://api.github.com" + path, { method, cache: "no-store", headers: { Accept: "application/vnd.github+json", Authorization: "Bearer " + tok, ...(body ? { "Content-Type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined }); }
+  catch { throw Object.assign(new Error("Can't reach GitHub. Check the internet connection and try again."), { code: "net" }); }
+  const j = await r.json().catch(() => null);
+  if (!r.ok) throw Object.assign(new Error(j?.message || `GitHub answered ${r.status}`), { status: r.status });
+  return j;
+}
+const ghWords = e => e.code ? e.message : e.status === 401 ? "GitHub didn't accept the token. It may have expired: make a new one and paste it here." : e.status === 403 ? "The token can't write to this repository. Give it Contents: Read and write, for this repository only." : e.status === 404 ? "Repository not found. Check the name, and that the token was made for this repository." : e.status === 409 || e.status === 422 ? "GitHub couldn't take the update just now. Try again in a minute." : e.message || String(e);
+const BR = { busy: false, t: null };
+const brainOn = () => { const B = brainCfg(); return !!(B.repo && B.tok); };
+const scheduleBrain = (ms = 8000) => { if (!brainOn() || brainCfg().auto === false || !VAULT) return; clearTimeout(BR.t); BR.t = setTimeout(() => syncBrain(false), ms); };
+async function syncBrain(loud = false) {
+  const B = brainCfg();
+  if (!B.repo || !B.tok) { if (loud) toast("Connect your private repository first"); return null; }
+  if (!VAULT || LOCK.on) { if (loud) toast("Unlock REPORTS Admin first"); return null; }
+  if (BR.busy) { if (loud) toast("The brain is already updating"); return null; }
+  BR.busy = true; if (hereIs("brain")) render();
+  let res = null;
+  try {
+    let tok; try { tok = await unseal(B.tok); } catch { throw Object.assign(new Error("The token can't be opened on this laptop. Paste it again below."), { code: "tok" }); }
+    const [o, r] = B.repo.split("/"), base = `/repos/${encodeURIComponent(o)}/${encodeURIComponent(r)}`, repo = await gh(tok, base);
+    if (repo.private !== true) throw Object.assign(new Error("This repository is public, so nothing was sent. Make it private on GitHub (Settings → Danger zone → Change visibility), then try again."), { code: "public" });
+    if (repo.permissions && repo.permissions.push === false) throw Object.assign(new Error("no push"), { status: 403 });
+    const branch = B.branch || repo.default_branch || "main", refP = `${base}/git/ref/heads/${encodeURIComponent(branch)}`, { files, counts } = await buildBrain();
+    let ref = await gh(tok, refP).catch(e => { if (e.status === 404 || e.status === 409) return null; throw e; });
+    if (!ref) { await gh(tok, `${base}/contents/README.md`, "PUT", { message: "Start the MotionPlus brain", content: b64(enc8.encode(files["README.md"])), branch }); ref = await gh(tok, refP); }
+    const head = ref.object.sha, cm = await gh(tok, `${base}/git/commits/${head}`), tr = await gh(tok, `${base}/git/trees/${cm.tree.sha}?recursive=1`);
+    const remote = new Map((tr.tree || []).filter(t => t.type === "blob").map(t => [t.path, t.sha])), ent = [];
+    for (const [path, text] of Object.entries(files)) if (path !== "brain.json" && remote.get(path) !== await gitSha(text)) ent.push({ path, mode: "100644", type: "blob", content: text });
+    for (const path of remote.keys()) if (/^(data|cases|insights)\//.test(path) && !(path in files)) ent.push({ path, mode: "100644", type: "blob", sha: null });
+    if (ent.length) {
+      ent.push({ path: "brain.json", mode: "100644", type: "blob", content: files["brain.json"] });
+      const nt = await gh(tok, `${base}/git/trees`, "POST", { base_tree: cm.tree.sha, tree: ent });
+      const nc = await gh(tok, `${base}/git/commits`, "POST", { message: `Brain update ${today()}: ${plural(counts.patients, "patient")}, ${plural(counts.sessions, "session")}`, tree: nt.sha, parents: [head] });
+      await gh(tok, `${base}/git/refs/heads/${encodeURIComponent(branch)}`, "PATCH", { sha: nc.sha });
+      res = { changed: ent.length - 1, sha: nc.sha };
+    } else res = { changed: 0, sha: head };
+    await saveBrain({ branch, last: { at: new Date().toISOString(), ...res, counts }, err: "" });
+    log("brain", res.changed ? `Brain updated in ${B.repo}: ${plural(res.changed, "file")} changed (${plural(counts.patients, "patient")}, ${plural(counts.sessions, "session")})` : `Brain checked in ${B.repo}: already up to date`);
+    if (loud || res.changed) toast(res.changed ? `Brain updated: ${plural(res.changed, "file")} changed` : "The brain is already up to date");
+  } catch (e) { const msg = ghWords(e); await saveBrain({ err: msg, errAt: new Date().toISOString() }); log("brain", "Brain update failed: " + msg); if (loud) toast(msg); }
+  BR.busy = false; if (hereIs("brain")) render();
+  return res;
+}
+async function connectBrain() {
+  const repo = ($("#brRepo")?.value || "").trim().replace(/^https?:\/\/github\.com\//i, "").replace(/\.git$/i, "").replace(/\/+$/, ""), tok = ($("#brTok")?.value || "").trim();
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return toast("Type the repository as owner/name, for example josesyson-physio/motionplus-brain");
+  if (tok.length < 20) return toast("Paste the access token you made on GitHub");
+  if (!VAULT) return toast("Unlock REPORTS Admin first");
+  BR.busy = true; toast("Checking the repository…");
+  try {
+    const [o, r] = repo.split("/"), info = await gh(tok, `/repos/${encodeURIComponent(o)}/${encodeURIComponent(r)}`);
+    if (info.private !== true) throw Object.assign(new Error("This repository is public. Make it private on GitHub first (Settings → Danger zone → Change visibility)."), { code: "public" });
+    if (info.permissions && info.permissions.push === false) throw Object.assign(new Error("no push"), { status: 403 });
+    await saveBrain({ repo: info.full_name || repo, branch: info.default_branch || "main", tok: await seal(tok), err: "", connectedAt: new Date().toISOString() });
+    log("brain", `Connected the private repository ${info.full_name || repo}`); BR.busy = false; render(); await syncBrain(true);
+  } catch (e) { BR.busy = false; toast(ghWords(e)); }
+}
+/* a ZIP of the brain to keep anywhere, no GitHub needed (stored, not compressed) */
+const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function zipStore(list) {
+  const crc = u => { let c = 0xffffffff; for (let i = 0; i < u.length; i++) c = CRC[(c ^ u[i]) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const d = new Date(), dt = ((((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate()) * 65536 + ((d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1))) >>> 0;
+  const out = [], cen = []; let off = 0;
+  for (const [name, text] of list) {
+    const nm = enc8.encode(name), data = enc8.encode(text), c = crc(data), lh = new DataView(new ArrayBuffer(30)), ch = new DataView(new ArrayBuffer(46));
+    lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true); lh.setUint32(10, dt, true); lh.setUint32(14, c, true); lh.setUint32(18, data.length, true); lh.setUint32(22, data.length, true); lh.setUint16(26, nm.length, true);
+    ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true); ch.setUint32(12, dt, true); ch.setUint32(16, c, true); ch.setUint32(20, data.length, true); ch.setUint32(24, data.length, true); ch.setUint16(28, nm.length, true); ch.setUint32(42, off, true);
+    out.push(new Uint8Array(lh.buffer), nm, data); cen.push(new Uint8Array(ch.buffer), nm); off += 30 + nm.length + data.length;
+  }
+  const size = cen.reduce((t, u) => t + u.length, 0), end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, list.length, true); end.setUint16(10, list.length, true); end.setUint32(12, size, true); end.setUint32(16, off, true);
+  return new Blob([...out, ...cen, new Uint8Array(end.buffer)], { type: "application/zip" });
+}
 
 /* ---------- a folder that REPORTS Admin reads by itself (Chrome or Edge on a laptop; no login, no cloud) ---------- */
 const FOLDER = { h: null, perm: "", busy: false, ok: typeof window.showDirectoryPicker === "function" };
@@ -1497,7 +1800,7 @@ async function scanFolder(askNow = false, loud = false) {
     const res = files.length ? await importFiles(files.map(x => x[1])) : [];
     res.forEach((r, i) => { seen[files[i][0]] = r.st; if (r.st === "g") added++; });
     await store.put("set/scan", { seen, name: FOLDER.h.name, at: new Date().toISOString(), n: (sc.n || 0) + added });
-    if (added) { const wk = res.filter(x => x.st === "g").map(x => x.week).sort().pop(); if (wk) { UI.week = wk; desk.clinic = ""; desk.query = ""; desk.filter = "all"; } log("folder", `${plural(added, "PDF")} added from the folder ${FOLDER.h.name}`); }
+    if (added) { const wk = res.filter(x => x.st === "g").map(x => x.week).sort().pop(); if (wk) { UI.week = wk; desk.clinic = ""; desk.query = ""; desk.filter = "all"; } log("folder", `${plural(added, "PDF")} added from the folder ${FOLDER.h.name}`); scheduleBrain(); }
     if (added || loud) toast(added ? `Added ${plural(added, "PDF")} from your folder` : "Folder checked: nothing new");
   } catch (e) { if (loud) toast("Could not read the folder: " + (e.message || e)); }
   FOLDER.busy = false;
@@ -1560,5 +1863,5 @@ if ("serviceWorker" in navigator && (location.protocol === "https:" || location.
   if (!location.hash) history.replaceState(null, "", "#home");
   showGate(store.get("set/lock") ? "unlock" : "create");
 })();
-if (/[?&]test\b/.test(location.search)) window.ADMIN = { store, idx, importFiles, stats, flagsOf, docCheck, coverChecks, dirty, scanWith: async h => { FOLDER.h = h; FOLDER.perm = ""; return scanFolder(false, true); } };
+if (/[?&]test\b/.test(location.search)) window.ADMIN = { store, idx, importFiles, stats, flagsOf, docCheck, coverChecks, dirty, buildBrain, syncBrain, gitSha, zipStore, scanWith: async h => { FOLDER.h = h; FOLDER.perm = ""; return scanFolder(false, true); } };
 })();
