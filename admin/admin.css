@@ -581,3 +581,24 @@ ol.brsteps{margin:8px 0 14px;padding-left:22px;display:grid;gap:8px}
 .brl{border-top:5px solid var(--grn)}.brl.no{border-top-color:var(--red)}
 pre.brpre{white-space:pre-wrap;word-break:break-word;font:.84rem/1.5 ui-monospace,Menlo,Consolas,monospace;background:var(--soft);border:1px solid var(--line);border-radius:12px;padding:14px;max-height:420px;overflow:auto;margin:10px 0 0}
 .tile b small.of{display:inline;margin:0 0 0 4px;font-size:1rem}
+
+/* rehab wrap-ups */
+.mtl{margin:6px 0 10px;padding-left:20px;display:grid;gap:4px}
+.mtl li b{margin-right:6px}
+.wdl{display:grid;grid-template-columns:minmax(0,190px) minmax(0,1fr);gap:4px 14px;margin:10px 0 0}
+.wdl dt{color:var(--mute);font-weight:600}
+.wdl dd{margin:0}
+.doc .rhead{display:flex;align-items:center;gap:10px;margin:8px 0 10px;padding:10px 14px;border-radius:10px;background:#eef6ee;border:1px solid #b9dcbc;color:#14401c;font-size:12.5pt;box-decoration-break:clone;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.doc .rhead span{font-size:16pt}
+.doc .mtl{font-size:10pt}
+.doc .dt2{width:100%;border-collapse:collapse;font-size:9.5pt;margin-bottom:8px}
+.doc .dt2 th{text-align:left;width:38%;padding:4px 8px;color:#14204a;font-weight:600;border-bottom:1px solid #e3e7ef}
+.doc .dt2 td{padding:4px 8px;border-bottom:1px solid #e3e7ef}
+
+/* automatic inbox */
+.ibq{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px}
+.ibc{display:grid;gap:6px;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--soft)}
+.ibc small{color:var(--mute)}
+.ibqr{background:#fff;padding:12px;border-radius:12px;width:min(320px,100%);margin:0 auto}
+.ibqr svg{display:block;width:100%;height:auto}
+.ibpend{border:1px solid var(--yel);border-radius:12px;padding:12px;margin-bottom:12px;display:grid;gap:8px}

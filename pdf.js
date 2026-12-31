@@ -134,10 +134,27 @@ function build(doc, p, mon, logo, clogos) {
     st.acts.slice().sort((a, b) => b[1] - a[1]).forEach(([a, n]) => { ensure(6); font(8.6, "normal", INK); doc.text(T(a), L, y + 1.5); doc.setFillColor(...SOFT); doc.roundedRect(L + 62, y - 1.3, CW - 74, 3.8, 1.9, 1.9, "F"); doc.setFillColor(...NAVY); doc.roundedRect(L + 62, y - 1.3, Math.max(2, (CW - 74) * n / Math.max(1, st.att.length)), 3.8, 1.9, 1.9, "F"); font(8.5, "bold", INK); doc.text(String(n), R, y + 1.6, { align: "right" }); y += 5.8; });
     y += 3;
   }
+  // rehab this week: the after-therapy wrap-ups, by condition profile
+  const RX = window.MPR;
+  if (RX) {
+    const P = RX.prof(p), prevWk = M.DAYS.map((_, i) => M.S.sessions[p.id + "_" + M.addDays(mon, i - 7)]).filter(Boolean), RW = RX.week(p, st.rec, prevWk), rows = [];
+    if (RW.lad && RW.lad.best !== null) { const ch = RW.lad.prev === null ? null : RW.lad.inv ? RW.lad.prev - RW.lad.best : RW.lad.best - RW.lad.prev; rows.push([RW.lad.name, RW.lad.label(RW.lad.best) + (ch === null ? "" : ch > 0 ? ` (up ${ch} from last week)` : ch < 0 ? ` (down ${-ch} from last week)` : " (same as last week)")]); }
+    if (RW.states && RW.states.n) rows.push(["Left the session 'just right'", `${RW.states.right} of ${RW.states.n} sessions`]);
+    if (RW.firsts.length) rows.push(["First-time moments", RW.firsts.map(f => `${f.f} (${M.short(f.date)})`).join(", ")]);
+    if (Object.keys(RW.tests).length) rows.push(["Tests", Object.entries(RW.tests).map(([k, a]) => a.length > 1 ? `${k} ${a[0][1]} -> ${a[a.length - 1][1]}` : `${k} ${a[0][1]}`).join("; ")]);
+    if (Object.keys(RW.reps).length) rows.push(["Repetitions (about)", Object.entries(RW.reps).map(([k, v]) => `${k} ${Math.round(v)}`).join("; ")]);
+    if (RW.homeRate !== null) rows.push(["Home practice done daily", RW.homeRate + "% of visits"]);
+    if (RW.wrapped) rows.push(["Safety", RW.events.length ? RW.events.map(e => `${e.e} (${M.short(e.date)})`).join(", ") : "No problems recorded"]);
+    if (RW.notToday) rows.push(["Not cleared to exercise", `${RW.notToday} session${RW.notToday === 1 ? "" : "s"}`]);
+    [1, 2, 3].forEach(i => { if (p["goal" + i] && w.gp?.["g" + i]) rows.push([`Goal ${i}: ${p["goal" + i]}`, w.gp["g" + i]]); });
+    if (w.use) rows.push(["Skill used at home or school", w.use]);
+    if (w.fam) rows.push(["Family's or patient's view", (RX.FACES.find(f => f[0] === Number(w.fam)) || [])[2] || ""]);
+    if (rows.length) { section("Rehab this week", P.name + (RW.wrapped ? ` · ${RW.complete} of ${RW.sessions} records complete` : "")); table([["", "This week"], ...rows], [62, CW - 62]); }
+  }
   // exercises
   if (st.exAgg.length) {
     section("Exercises this week");
-    table([["Exercise / activity", "Days", "Sets", "Reps", "Hold s", "Frequency", "Progression / remarks"], ...st.exAgg.map(e => [e.name, String(e.days), e.last.sets, e.last.reps, e.last.hold, e.last.freq, e.last.remarks])], [54, 14, 13, 13, 15, 24, CW - 133]);
+    table([["Exercise / activity", "Days", "Sets", "Reps", "Hold s", "Level", "How it went / progression"], ...st.exAgg.map(e => [e.name, String(e.days), e.last.sets, e.last.reps, e.last.hold, e.last.lvl || e.last.freq, [e.last.how, e.last.vs && "vs last time: " + e.last.vs, e.last.remarks].filter(Boolean).join(" · ")])], [50, 12, 12, 12, 14, 30, CW - 130]);
   }
   // HEP
   if ((w.hep || []).length) { section("Home exercise programme"); table([["Exercise", "Sets", "Reps", "Hold s", "Frequency", "Instructions / precautions"], ...w.hep.map(x => [x.name, x.sets, x.reps, x.hold, x.freq, x.instr])], [58, 13, 13, 14, 26, CW - 124]); }
@@ -318,5 +335,7 @@ async function download(pids, mon) {
     await M.dl.save({ filename: name, data: blob }); M.toast("PDF downloaded");
   } catch (e) { M.toast(e?.code === "declined" ? "Download cancelled" : "PDF failed: " + (e?.message || e)); }
 }
-window.MPPDF = { download, packet, coverPacket };
+/* the same data as inside the PDFs, for the automatic inbox (outbox.js) */
+async function withRec(obj) { try { if (obj?.by && window.MP?.recKey) obj = { ...obj, by: { ...obj.by, rec: await window.MP.recKey() } }; } catch {} return obj; }
+window.MPPDF = { download, packet, coverPacket, data: (pids, mon) => withRec(dataFor(pids, mon)), coverData: (pids, mon, forName) => withRec(dataForCover(pids, mon, forName)) };
 })();

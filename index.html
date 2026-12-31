@@ -56,6 +56,98 @@ html.app.booted #splash{opacity:0;visibility:hidden;pointer-events:none}
 main .scroll>table{width:max-content;min-width:100%}main table th,main table td{overflow-wrap:normal;word-break:normal}main table th{white-space:nowrap}
 .app-only{display:none}html.app .app-only{display:inline}html.app .ai-only{display:none}
 </style>
+<style id="wrapcss">
+.sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+.wtop{gap:10px;margin-top:12px;align-items:flex-end}
+.wsteps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:18px 0 8px}
+.wstep{display:flex;flex-direction:column;align-items:center;gap:4px;padding:8px 3px;border-radius:14px;border:1px solid var(--line);background:var(--soft);color:var(--mute);font:600 11.5px/1.25 Inter,sans-serif;cursor:pointer;min-height:60px;text-align:center;overflow-wrap:normal;word-break:normal;hyphens:manual}
+.wstep b{display:grid;place-items:center;width:26px;height:26px;border-radius:50%;background:rgba(255,255,255,.08);color:var(--ink);font-size:13px}
+.wstep.done b{background:var(--grn2);color:var(--grn)}
+.wstep.on{border-color:var(--cy);color:var(--ink);background:rgba(57,208,255,.1)}
+.wstep.on b{background:var(--cy);color:#04202b}
+.wbar{height:8px;border-radius:5px;background:var(--soft);overflow:hidden;margin-bottom:12px}
+.wbar i{display:block;height:100%;background:var(--grad);border-radius:5px;transition:width .4s cubic-bezier(.2,1,.3,1)}
+.wcard{border:1px solid var(--line);border-radius:18px;padding:4px 14px 14px;background:rgba(255,255,255,.02);animation:enter .3s both}
+.wct{font:700 16px Sora,sans-serif;margin:12px 0 0;outline:none}
+.wnav{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:20px;padding-top:14px;border-top:1px solid var(--line)}
+.wok{font-weight:700;color:var(--grn)}
+.linkb{background:none;border:0;color:var(--cy);text-decoration:underline;cursor:pointer;font:inherit;padding:0 2px;min-height:32px}
+.lad{display:grid;gap:6px}
+.lad button{display:flex;align-items:center;gap:10px;text-align:left;min-height:46px;padding:6px 12px;border-radius:12px;border:1px solid var(--line);background:rgba(255,255,255,.03);color:var(--ink);cursor:pointer;font:500 14px Inter,sans-serif}
+.lad button b{flex:none;display:grid;place-items:center;min-width:30px;height:30px;border-radius:9px;background:var(--soft);font:700 13px Sora,sans-serif}
+.lad button[aria-pressed=true]{border-color:var(--yel);background:rgba(255,212,0,.13)}
+.lad button[aria-pressed=true] b{background:var(--yel);color:#161100}
+.lad .wl{margin-left:auto;font-style:normal;font-size:11.5px;color:var(--mute);border:1px dashed var(--line);border-radius:10px;padding:1px 8px}
+.hwrap{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+.hmap{width:150px;height:auto;flex:none;touch-action:manipulation}
+.hmap .hb{fill:rgba(255,255,255,.05)}
+.hmap .hr{cursor:pointer;outline:none}
+.hmap .hr>*:not(title){fill:rgba(255,255,255,.07);stroke:rgba(255,255,255,.3);stroke-width:1.2;transition:fill .2s}
+.hmap .hr:hover>*:not(title),.hmap .hr:focus-visible>*:not(title){stroke:var(--cy);stroke-width:2.6}
+.hmap .hr.L>*:not(title){fill:rgba(57,208,255,.62)}
+.hmap .hr.M>*:not(title){fill:rgba(255,181,71,.8)}
+.hmap .hr.F>*:not(title){fill:rgba(255,59,71,.86)}
+.hmap .hl{fill:var(--mute);font:700 13px Sora,sans-serif}
+.hside{flex:1 1 180px}
+.hk.L{color:#7fe3ff}.hk.M{color:var(--amb)}.hk.F{color:#ff8a93}
+.pill.hk.L{background:rgba(57,208,255,.14)}.pill.hk.M{background:var(--amb2)}.pill.hk.F{background:var(--red2)}
+.wrow{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line)}
+.wrow>b{flex:0 0 170px;font-size:14px}
+.wrow>b small{display:block;color:var(--mute);font-weight:400;font-size:12px}
+.wnum{width:76px;min-height:40px}
+.wrow .seg button{min-width:40px;padding:0 8px}
+@media (max-width:640px){.wrow>b{flex:1 1 100%}}
+.wlast{display:block;width:100%;font-size:12px;color:var(--mute);margin-top:2px}
+.wtests{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:10px}
+.wt{display:flex;flex-direction:column;gap:4px;font-size:13.5px;font-weight:600}
+.wtin{display:flex;align-items:center;gap:6px}
+.wtin input{flex:1;min-width:0}
+.wtin i{font-style:normal;color:var(--mute);font-weight:500}
+.vit{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,1fr);gap:8px;align-items:center}
+.vit b{font-size:12.5px;color:var(--mute)}
+.vit span{font-size:14px;font-weight:600}
+.vit i{font-style:normal;color:var(--mute);font-weight:400;font-size:12px}
+.stim{display:grid;gap:4px}
+.srow{display:flex;align-items:center;justify-content:space-between;gap:8px 12px;flex-wrap:wrap;padding:6px 0;border-top:1px solid var(--line)}
+.srow>b{font-size:14px}
+.chip.safe[data-wv="No problems"][aria-pressed=true]{background:var(--grn2);border-color:var(--grn);color:#c9ffe8;box-shadow:none}
+.chip.first[aria-pressed=true]{background:rgba(47,227,154,.2);border-color:var(--grn);color:#c9ffe8;box-shadow:0 0 18px -4px rgba(47,227,154,.7)}
+.wother{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px}
+.wother .chip{border-style:dashed}
+.wother input{flex:1 1 200px;min-height:42px}
+.quick.due{background:linear-gradient(90deg,rgba(255,212,0,.16),rgba(57,208,255,.06));border-color:rgba(255,212,0,.45)}
+.quick.ok{background:var(--grn2);border-color:rgba(47,227,154,.45)}
+.exls{display:grid;gap:10px;margin-top:10px}
+.exl{border:1px solid var(--line);border-radius:14px;padding:10px;background:rgba(255,255,255,.02);display:grid;gap:8px}
+.exh{display:flex;gap:6px}
+.exh .exn{flex:1;min-width:0;font-weight:600}
+.exa{display:flex;gap:8px;flex-wrap:wrap}
+.exa label{display:flex;flex-direction:column;gap:2px;font-size:11.5px;color:var(--mute);font-weight:600}
+.exa label input{width:64px;min-height:40px}
+.exa .exlv{flex:1 1 160px}
+.exa .exlv input{width:100%}
+.exb{display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap}
+.exrm input{width:100%;min-height:38px;font-size:13.5px}
+.wrapbar{margin:14px 0 4px;padding:12px 14px;border-radius:16px;background:rgba(255,181,71,.1);border:1px solid rgba(255,181,71,.4);display:grid;gap:8px;font-weight:600}
+.wrapbar.done{background:var(--grn2);border-color:rgba(47,227,154,.4)}
+.wks{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:10px}
+.wk{background:var(--soft);border:1px solid var(--line);border-radius:14px;padding:10px 12px;display:grid;gap:2px}
+.wk span{font-size:12px;color:var(--mute);font-weight:600}
+.wk b{font:700 16px Sora,sans-serif}
+.wk small{font-size:12px;color:var(--mute)}
+.wk.warn{border-color:rgba(255,181,71,.5);background:var(--amb2)}
+.faces{display:flex;gap:8px;flex-wrap:wrap}
+.faces button{display:flex;flex-direction:column;align-items:center;gap:2px;min-width:64px;min-height:64px;padding:6px;border-radius:14px;border:1px solid var(--line);background:var(--soft);color:var(--ink);cursor:pointer}
+.faces button span{font-size:26px;line-height:1}
+.faces button small{font-size:11px;color:var(--mute)}
+.faces button[aria-pressed=true]{border-color:var(--yel);background:rgba(255,212,0,.14)}
+.plan{display:grid;gap:6px}
+.prow{display:flex;justify-content:space-between;align-items:center;gap:8px 12px;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line)}
+.prow b{font-size:14px}
+.prow small{display:block;color:var(--mute);font-size:12px}
+.seg button:disabled,.faces button:disabled{opacity:.55;cursor:default}
+@media (prefers-reduced-motion: reduce){.wcard{animation:none}.wbar i{transition:none}}
+</style>
 </head>
 <body>
 <div id="splash" aria-hidden="true"><div><img src="icons/icon-192.png" alt="" width="132" height="132"><b>REPORTS</b><span class="by">by <img src="logo.jpg" alt="MotionPlus Physio" width="44" height="44"></span></div></div>
@@ -186,7 +278,7 @@ svg.ch1{width:100%;height:auto;display:block}
 <dialog id="pDlg"><form id="pForm" style="padding:22px">
   <h2 style="font-size:21px;margin-bottom:14px" id="pDlgT">Add patient</h2>
   <div class="grid">
-    <div class="f"><label for="pName">Patient / child name</label><input id="pName" required></div>
+    <div class="f"><label for="pName">Patient code</label><input id="pName" required placeholder="e.g. SR-204" autocomplete="off" spellcheck="false" aria-describedby="pNameH"><small class="note" id="pNameH">The clinic code, not the name. Names are added only on the admin laptop.</small></div>
     <div class="f"><label for="pCase">ID / Case #</label><input id="pCase"></div>
     <div class="f"><label for="pAge">Age</label><input id="pAge"></div>
     <div class="f"><label for="pDob">Date of birth</label><input id="pDob" type="date"></div>
@@ -198,14 +290,23 @@ svg.ch1{width:100%;height:auto;display:block}
     <div class="f"><label for="pInj">Injury / surgery date</label><input id="pInj" type="date"></div>
     <div class="f"><label for="pPlan">Sessions planned per week</label><input id="pPlan" inputmode="numeric" placeholder="6"></div>
   </div>
-  <div class="f" style="margin-top:14px"><label for="pDx">Diagnosis / condition</label><input id="pDx" placeholder="e.g. Spastic diplegic cerebral palsy, ACL reconstruction"></div>
+  <div class="grid" style="margin-top:14px">
+    <div class="f"><label for="pDxK">Condition</label><select id="pDxK"></select></div>
+    <div class="f"><label for="pSide">Side</label><select id="pSide"><option value="">—</option><option>Left</option><option>Right</option><option>Both</option><option>Not applicable</option></select></div>
+    <div class="f"><label for="pStage" id="pStageL">Stage</label><select id="pStage"></select></div>
+    <div class="f"><label for="pSev" id="pSevL">Severity</label><select id="pSev"></select></div>
+    <div class="f"><label for="pGoalT">Goal type</label><select id="pGoalT"><option value="restore">Restore · get better</option><option value="maintain">Maintain · prevent decline</option><option value="comfort">Comfort · ease symptoms</option></select></div>
+  </div>
+  <p class="note" id="pProf" style="margin:8px 0 0" aria-live="polite"></p>
+  <div class="f" style="margin-top:14px"><label for="pDx">Diagnosis details <span class="note">optional</span></label><input id="pDx" placeholder="e.g. Spastic diplegia, left MCA stroke, ACL reconstruction"></div>
   <div class="f picker" style="margin-top:14px"><label for="pTopicQ">Clinical guide (Learn Anywhere) — guides treatment focus in reports</label><input id="pTopicQ" placeholder="Search a condition…" autocomplete="off"><input type="hidden" id="pTopic"><div class="drop" id="pTopicDrop" hidden></div></div>
   <div class="grid" style="margin-top:14px">
     <div class="f"><label for="pG1">Goal 1</label><input id="pG1"></div>
     <div class="f"><label for="pG2">Goal 2</label><input id="pG2"></div>
     <div class="f"><label for="pG3">Goal 3</label><input id="pG3"></div>
   </div>
-  <label class="row" style="margin-top:14px;align-items:flex-start;flex-wrap:nowrap"><input type="checkbox" id="pConsent" style="width:22px;height:22px;flex:none;margin-top:2px"><span>Patient / guardian consent recorded for MotionPlus records<span class="ai-only">, reports and Claude AI drafting</span><span class="app-only"> and reports</span> <small class="note" style="display:block">Without consent, the patient's records are still kept but the AI copilot stays off for them.</small></span></label>
+  <label class="row" style="margin-top:14px;align-items:flex-start;flex-wrap:nowrap"><input type="checkbox" id="pConsent" style="width:22px;height:22px;flex:none;margin-top:2px"><span>Consent recorded for MotionPlus records and reports, and for research and new technology (such as AI and rehab devices) using records without names<span class="ai-only">, and for Claude AI drafting</span> <small class="note" style="display:block">Without consent, records are still kept, but this patient stays out of research.</small></span></label>
+  <div class="f" style="margin-top:10px;max-width:280px"><label for="pConsBy">Consent given by</label><select id="pConsBy"><option value="">—</option><option>Patient</option><option>Family</option><option>Legal guardian</option></select></div>
   <label class="row" style="margin-top:14px"><input type="checkbox" id="pActive" style="width:22px;height:22px"> Active patient</label>
   <div class="row" style="margin-top:18px;justify-content:flex-end"><button type="button" class="btn ghost" id="pCancel">Cancel</button><button class="btn red" id="pSave">Save patient</button></div>
 </form></dialog>
@@ -879,9 +980,12 @@ button:active{transform:scale(.98)}
 .reckey{font:800 30px/1.2 ui-monospace,Menlo,monospace;letter-spacing:.12em;text-align:center;margin:6px 0 14px;padding:14px;border-radius:14px;background:color-mix(in srgb,var(--pop) 12%,var(--card));border:1px dashed color-mix(in srgb,var(--pop) 50%,var(--line))}
 #recF{margin-top:10px}
 </style>
+<script src="rehab.js"></script>
 <script src="app.js"></script>
 <script src="pdf.js"></script>
 <script src="vibe.js"></script>
 <script src="tools.js"></script>
+<script src="inbox.js"></script>
+<script src="outbox.js"></script>
 </body>
 </html>

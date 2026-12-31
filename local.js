@@ -36,9 +36,10 @@
     return { docs, size: docs.length, empty: !docs.length };
   };
   const notify = path => { const c = path.slice(0, path.lastIndexOf("/")); subs.forEach(s => { if (s.c === c) setTimeout(() => s.cb(snapOf(s.c, s.f)), 0); }); };
+  const HOOKS = [];
   const write = (path, val) => new Promise((res, rej) => {
     if (val === undefined) mem.delete(path); else mem.set(path, clone(val));
-    notify(path);
+    notify(path); HOOKS.forEach(h => { try { h(path, val); } catch {} });
     if (!idb) {
       clearTimeout(lsT);
       lsT = setTimeout(() => { try { localStorage.setItem(LS, JSON.stringify(Object.fromEntries(mem))); } catch {} }, 50);
@@ -84,7 +85,7 @@
     } catch { return null; }
   };
   const join = async text => { const t = decode(text); if (!t) return null; await write("team/" + t.id, t); await write("app/joined", { id: t.id, at: new Date().toISOString() }); return t; };
-  window.MP_APP = { join, joined: () => mem.get("app/joined")?.id || null };
+  window.MP_APP = { join, joined: () => mem.get("app/joined")?.id || null, onWrite: f => HOOKS.push(f) };
 
   /* ---------- this phone's id ---------- */
   let dev = "d_local";

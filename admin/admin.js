@@ -96,7 +96,7 @@ const LOCK = { on: true, last: Date.now(), tries: 0, wait: 0 };
 setInterval(() => { if (!LOCK.on && Date.now() - LOCK.last > (setting("ui", { lock: 10 }).lock || 10) * 60000) lock(); }, 15000);
 const gate = $("#gate"), gateF = $("#gateF"), gateMsg = $("#gateMsg"), appEl = $("#app");
 function lock() { LOCK.on = true; VAULT = null; clearTimeout(BR.t); toastEl.classList.remove("on"); if($("#dlg").open) $("#dlg").close("no"); appEl.hidden = true; appEl.inert = true; showGate("unlock"); }
-function unlock() { LOCK.on = false; LOCK.last = Date.now(); gate.hidden = true; appEl.hidden = false; appEl.inert = false; render(true); setTimeout(() => scanFolder(), 600); const bl = brainCfg().last?.at; if (!bl || Date.now() - new Date(bl) > 20 * 36e5) scheduleBrain(4000); }
+function unlock() { LOCK.on = false; LOCK.last = Date.now(); gate.hidden = true; appEl.hidden = false; appEl.inert = false; render(true); setTimeout(() => scanFolder(), 600); setTimeout(() => syncInbox(false), 2500); const bl = brainCfg().last?.at; if (!bl || Date.now() - new Date(bl) > 20 * 36e5) scheduleBrain(4000); }
 function showGate(mode) {
   gate.hidden = false; gateMsg.textContent = ""; gateF.dataset.mode = mode;
   const a = admin();
@@ -249,7 +249,7 @@ async function unpack(u8) {
   const d = JSON.parse(json);
   return d && d.f === "mp-weekly/1" ? d : null;
 }
-async function merge(d, hash, file, u8) {
+async function merge(d, hash, file, u8, auto = false) {
   const by = d.by || {}, hit = rosterHit(String(by.name || "").trim()), tname = hit ? hit.name : String(by.name || "Unknown therapist").trim(), ts = slug(tname) || "unknown", at = d.at || new Date().toISOString(), week = d.week;
   const kind = d.kind === "cover" ? "cover" : "weekly", coverFor = String(d.cover?.for || "").trim();
   const W = [["meta/sc", { ...(store.get("meta/sc") || {}), ...(d.sc || {}) }], ["meta/fields", { ...(store.get("meta/fields") || {}), ...(d.fields || {}) }]];
@@ -279,9 +279,9 @@ async function merge(d, hash, file, u8) {
   }
   for (const a of d.log?.att || []) { if (!a?.date) continue; const k = "att/" + a.date + "_" + ts, o = store.get(k); if (o?._at && o._at > at) continue; const doc = { ...a, slug: ts, name: tname, _at: at }; if (doc.leave === "full") ["in", "inAt", "out", "outAt"].forEach(x => delete doc[x]); W.push([k, doc]); }
   if (d.log?.score) W.push(["pts/" + ts + "_" + week, { ...d.log.score, slug: ts, name: tname, week, at }]);
-  W.push(["pkt/" + hash, { hash, file: file.name, size: file.size, added: new Date().toISOString(), made: at, week, by: tname, slug: ts, clinic: d.clinic || "", pids: (d.patients || []).map(e => e.p?.id).filter(Boolean), names, kind, coverFor }]);
+  W.push(["pkt/" + hash, { hash, file: file.name, size: file.size, added: new Date().toISOString(), made: at, week, by: tname, slug: ts, clinic: d.clinic || "", pids: (d.patients || []).map(e => e.p?.id).filter(Boolean), names, kind, coverFor, src: auto ? "inbox" : "pdf" }]);
   await store.putMany(W);
-  await store.putFile(hash, new Blob([u8], { type: "application/pdf" }));
+  if (!auto) await store.putFile(hash, new Blob([u8], { type: "application/pdf" }));
   dirty();
   log("import", kind === "cover" ? `${file.name}: compensated report from ${tname} for ${coverFor} · ${plural(names.length, "patient")} · week of ${nice(week)}` : `${file.name}: ${plural(names.length, "report")} from ${tname} · ${short(d.clinic)} · week of ${nice(week)}`);
   return { names, nNew, tname, week, clinic: d.clinic, kind, coverFor };
@@ -330,7 +330,7 @@ function lineChart(series, labels, { h = 170, max = 100, min = 0, unit = "%", ti
 const UI = { cClinic: "", lvWeek: "", imp: null, pq: "", pclinic: "", pther: "", pfield: "", pstat: "active", week: "", logTab: "att", logMonth: "", logTher: "", logClinic: "", thMonth: "", rType: "monthly", rMonth: "", rFrom: "", rTo: "", rClinic: "", rTher: "", rPick: null };
 let VIEW = { refresh: null };
 let EDIT = null;
-const routes = { home: vHome, import: vImport, clinical: vClinical, leave: vLeave, brain: vBrain, patients: vPatients, patient: vPatient, therapists: vTherapists, therapist: vTherapist, reports: vReports, editor: vEditor, logs: vLogs, settings: vSettings };
+const routes = { home: vHome, import: vImport, clinical: vClinical, leave: vLeave, brain: vBrain, inbox: vInbox, patients: vPatients, patient: vPatient, therapists: vTherapists, therapist: vTherapist, reports: vReports, editor: vEditor, logs: vLogs, settings: vSettings };
 let LASTR = "";
 function render(focus) {
   if (LOCK.on) return;
@@ -413,7 +413,12 @@ const FLAGS = {
   attend: { t: "Low attendance", c: "a", i: "◔" },
   flat: { t: "No change for 3 weeks", c: "a", i: "→" },
   noscore: { t: "No scores this month", c: "b", i: "?" },
-  ready: { t: "Ready for a discharge review", c: "g", i: "✓" }
+  safety: { t: "Safety events", c: "r", i: "⚠" },
+  notclear: { t: "Often not cleared to exercise", c: "a", i: "⛔" },
+  stuck: { t: "Same level for 4 weeks", c: "a", i: "→" },
+  retest: { t: "Re-test overdue", c: "b", i: "🔁" },
+  ready: { t: "Ready for a discharge review", c: "g", i: "✓" },
+  first: { t: "First-time moment", c: "g", i: "★" }
 };
 const SEV = { r: 3, a: 2, b: 1, g: 0 };
 const sevOf = f => Math.max(-1, ...f.map(x => SEV[FLAGS[x.k].c]));
@@ -429,6 +434,22 @@ function flagsOf(p, withReviewed = false) {
   if (rp !== null && bp !== null && rp - bp >= 2) out.push({ k: "pain", d: `Pain ${round(bp, 1)} → ${round(rp, 1)} out of 10` });
   const rg = ss.filter(s => s.status === "Regression" && s.date >= addDays(now, -13)).pop();
   if (rg) out.push({ k: "regress", d: `Marked on ${dayName(rg.date)} ${niceS(rg.date)}${rg.therapist ? " by " + rg.therapist : ""}` });
+  const RX = window.MPR;
+  if (RX) {
+    const ev = pr.filter(s => s.date >= addDays(now, -13)).flatMap(s => RX.events(s).map(e => ({ d: s.date, e })));
+    const serious = /fall|seizure|desat|storm|spike|line or tube|hurt|bleeding|fever|breathing difficulty|choking|ran off/i;
+    if (ev.length >= 2 || ev.some(x => serious.test(x.e) && x.d >= addDays(now, -6))) out.push({ k: "safety", d: ev.slice(-3).map(x => `${x.e} (${niceS(x.d)})`).join(", ") });
+    const nc = pr.filter(s => s.date >= addDays(now, -13) && s.w?.clear === "Not today");
+    if (nc.length >= 2) out.push({ k: "notclear", d: `${nc.length} sessions in 2 weeks${[...new Set(nc.flatMap(s => s.w.why || []))].length ? ": " + [...new Set(nc.flatMap(s => s.w.why || []))].join(", ") : ""}` });
+    const lad = RX.prof(p).lad;
+    if (lad && (p.goalType || "restore") === "restore") {
+      const lv = pr.filter(s => s.w && has(s.w.lad) && s.date >= addDays(now, -34)), a = lv.filter(s => s.date >= addDays(now, -13)).map(s => Number(s.w.lad)), b = lv.filter(s => s.date < addDays(now, -13)).map(s => Number(s.w.lad));
+      if (a.length >= 2 && b.length >= 2) { const ba = lad.inv ? Math.min(...a) : Math.max(...a), bb = lad.inv ? Math.min(...b) : Math.max(...b); if (lad.inv ? ba >= bb : ba <= bb) out.push({ k: "stuck", d: `${lad.name}: ${RX.ladLabel(RX.prof(p), ba)}` }); }
+    }
+    const rt = RX.retestDue(p, ss, now); if (rt?.due && rt.days >= rt.every + 7) out.push({ k: "retest", d: `${rt.what} · ${rt.days} days since ${rt.last ? "the last re-test" : "the start"}` });
+    const f7 = pr.filter(s => s.date >= addDays(now, -6)).flatMap(s => RX.firsts(s).map(f => `${f} (${niceS(s.date)})`));
+    if (f7.length) out.push({ k: "first", d: f7.join(", ") });
+  }
   const last = pr[pr.length - 1].date, gap = daysBetween(last, now);
   if (gap > 10 && gap <= 45) out.push({ k: "gap", d: `Last session ${dayName(last)} ${niceS(last)}, ${gap} days ago` });
   const m28 = ss.filter(s => s.date >= addDays(now, -27)), n28 = m28.filter(s => s.attendance === "Present").length;
@@ -623,6 +644,7 @@ function jobsHTML(w, wait) {
     [rev ? `${plural(rev, "doctor's review", "doctor's reviews")} due` : "Doctor's reviews up to date", "Every 3 weeks of continued care", rev, `<a class="btn sm" href="#clinical/records">Open</a>`],
     ...(dis ? [[`${plural(dis, "discharge summary", "discharge summaries")} to give`, "Patients you marked discharged", dis, `<button class="btn sm" data-act="rtype" data-t="discharge">Make</button>`]] : []),
     ...(dd >= 26 || dd <= 5 ? [[`Monthly reports for ${monthName(mm)}`, "One report per patient", 1, `<button class="btn sm" data-act="quickMonthly" data-m="${mm}">Make</button>`]] : []),
+    ...(ibxOn() ? (() => { const X = ibxCfg(), np = Object.keys(X.pending || {}).length; return [...(X.err ? [["Inbox check failed", X.err.slice(0, 90), 1, `<a class="btn sm" href="#inbox">Open</a>`]] : []), ...(np ? [[`Approve ${plural(np, "clinic admin laptop")}`, "Waiting on the Inbox page", 1, `<a class="btn sm" href="#inbox">Open</a>`]] : [])]; })() : []),
     ...(brainOn() ? (() => { const bL = brainCfg().last, bE = brainCfg().err, old = !bL || Date.now() - new Date(bL.at) > 7 * 864e5; return [[bE ? "Brain update failed" : old ? "Update the brain" : "Brain is up to date", bE ? "Open Brain to see why" : bL ? "Last update " + nice(bL.at.slice(0, 10)) : "Not updated yet", bE || old ? 1 : 0, `<a class="btn sm" href="#brain">Open</a>`]]; })() : []),
     [stale ? "Back up this laptop" : "Backed up this week", lb ? "Last backup " + nice(lb.slice(0, 10)) : "No backup yet", stale ? 1 : 0, `<button class="btn sm" data-act="backup" data-pdf="1">Back up now</button>`]
   ];
@@ -856,6 +878,7 @@ function vPatient(id) {
     <div class="tile" style="--c:var(--grn)"><span>Change since start</span><b>${allChange === null ? "—" : changeTxt(allChange)}</b><small>average of outcome scores</small></div>
   </div>
   <div class="grid g2 pmid">${loCard}${rcCard}</div>
+  ${rehabCard(p, all)}
   ${st.weekly.some(w => w.v !== null) || st.pain.length ? `<section class="card"><h2>Progress by week</h2>${weekChart(st)}${st.pain.length ? '<p class="muted small">Pain is shown ×10 on the same scale, so lower is better.</p>' : ""}</section>` : ""}
   ${st.meas.some(m => m.base || m.lastEver) ? `<section class="card"><h2>Outcome measures</h2><div class="tw"><table class="t"><thead><tr><th scope="col">Measure</th><th scope="col">First recorded</th><th scope="col">Latest</th><th scope="col" class="n">Change</th></tr></thead><tbody>${st.meas.filter(m => m.base || m.lastEver).map(m => `<tr><td>${esc(m.n)}${m.goal ? `<small>${esc(m.goal)}</small>` : ""}</td><td>${esc(label(m.sc, m.base?.raw))}<small>${esc(niceS(m.base?.d))}</small></td><td>${esc(label(m.sc, m.lastEver?.raw))}<small>${esc(niceS(m.lastEver?.d))}</small></td><td class="n">${m.base && m.lastEver ? changeTxt(m.lastEver.v - m.base.v) : "—"}</td></tr>`).join("")}</tbody></table></div></section>` : ""}
   <section class="card"><h2>Weekly reports</h2>${wks.length ? wks.map(w => { const ws = stats(id, w._mon, addDays(w._mon, 6)); return `<div class="week"><h3>Week of ${esc(weekLabel(w._mon))} ${trendChip(ws.overall)} ${rcv[w._mon] ? `<span class="chip b">Received ${esc(niceS(rcv[w._mon].at.slice(0, 10)))}</span>` : ""}</h3>
@@ -965,7 +988,8 @@ function vClinical(sub) {
   <div class="grid" style="margin-top:18px">
     <section class="card"><h2>Caseload by therapist</h2><p class="muted small">Last 4 weeks</p>${Object.keys(load).length ? `<div class="tw"><table class="t"><thead><tr><th scope="col">Therapist</th><th scope="col" class="n">Patients</th><th scope="col" class="n">Sessions</th><th scope="col" class="n">Attendance</th><th scope="col" class="n">Improving</th><th scope="col" class="n">Need a look</th></tr></thead><tbody>${Object.values(load).sort((a, b) => b.n - a.n).map(o => `<tr><td>${esc(o.t)}</td><td class="n">${o.n}</td><td class="n">${o.ses}</td><td class="n">${o.mark ? Math.round(o.ses * 100 / o.mark) + "%" : "—"}</td><td class="n">${o.Improving}</td><td class="n">${o.flags}</td></tr>`).join("")}</tbody></table></div>` : '<p class="muted">No sessions yet.</p>'}</section>
     <section class="card"><h2>Outcomes by therapy</h2><p class="muted small">Change since each patient started, out of 100</p>${Object.keys(fld).length ? `<div class="tw"><table class="t"><thead><tr><th scope="col">Therapy</th><th scope="col" class="n">Patients</th><th scope="col" class="n">Sessions</th><th scope="col" class="n">Average change</th><th scope="col" class="n">Improving</th></tr></thead><tbody>${Object.values(fld).sort((a, b) => b.n - a.n).map(q => `<tr><td>${esc(q.f)}</td><td class="n">${q.n}</td><td class="n">${q.ses}</td><td class="n">${q.ch.length ? changeTxt(avg(q.ch)) : "—"}</td><td class="n">${q.imp}</td></tr>`).join("")}</tbody></table></div>` : '<p class="muted">No sessions yet.</p>'}</section>
-  </div>`;
+  </div>
+  ${rehabReview(care, from, now)}`;
 }
 
 /* ---------- Leave & cover page ---------- */
@@ -1022,10 +1046,10 @@ function vLeave() {
 /* ---------- Brain page ---------- */
 function vBrain() {
   const B = brainCfg(), on = brainOn(), last = B.last, I = idx();
-  const pool = pats().filter(p => (!p.coverOnly || p.linkTo === "none") && sessOf(p.id).length), okC = p => !!(p.consent || p.paperConsent);
+  const pool = pats().filter(p => (!p.coverOnly || p.linkTo === "none") && brainSess(p.id).length), okC = p => !!(p.consent || p.paperConsent);
   const inc = pool.filter(p => B.noConsent || okC(p)), noC = pool.length - pool.filter(okC).length, loose = looseCovers().length;
-  const months = new Set(), nS = inc.reduce((t, p) => { const s = sessOf(p.id); s.forEach(x => months.add(ym(x.date))); return t + s.length; }, 0);
-  const nW = inc.reduce((t, p) => t + Object.keys(I.wk.get(p.id) || {}).length, 0), mN = months.size, pct = Math.min(100, Math.round(mN * 100 / 6));
+  const months = new Set(), nS = inc.reduce((t, p) => { const s = brainSess(p.id); s.forEach(x => months.add(ym(x.date))); return t + s.length; }, 0);
+  const nW = inc.reduce((t, p) => t + Object.keys(I.wk.get(p.id) || {}).filter(brainWkOk).length, 0), mN = months.size, pct = Math.min(100, Math.round(mN * 100 / 6));
   VIEW.after = () => {
     const sel = $("#brPv"); if (!sel) return;
     const show = async () => { const box = $("#brPre"); box.textContent = "Preparing…"; try { const r = await buildBrain(sel.value); box.textContent = Object.values(r.files)[0] || "Nothing to send for this patient."; } catch (e) { box.textContent = "Could not prepare the preview: " + (e.message || e); } };
@@ -1034,6 +1058,7 @@ function vBrain() {
   const after0 = VIEW.after;
   VIEW.after = () => { after0();
     [["#brNotes", "notes"], ["#brNoC", "noConsent"], ["#brAuto", "auto"]].forEach(([q, k]) => { const el = $(q); if (el) el.onchange = async () => { await saveBrain({ [k]: el.checked }); log("brain", `Brain choice changed: ${k} ${el.checked ? "on" : "off"}`); toast("Saved. The brain follows this at its next update"); render(); scheduleBrain(1500); }; });
+    const fr = $("#brFrom"); if (fr) fr.onchange = async () => { const v = /^\d{4}-\d{2}-\d{2}$/.test(fr.value) ? fr.value : ""; await saveBrain({ from: v }); log("brain", v ? `Brain now sends records from ${v}` : "Brain now sends all records"); toast(v ? `Saved. Records before ${nice(v)} leave the brain at its next update` : "Saved. All records go to the brain at its next update"); render(); scheduleBrain(1500); };
   };
   const ago = iso => { const m = Math.round((Date.now() - new Date(iso)) / 60000); return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : nice(iso.slice(0, 10)); };
   const status = on ? `<div class="brst"><div><span class="chip g">✓ Private repository</span><h2>${esc(B.repo)}</h2>
@@ -1062,6 +1087,7 @@ function vBrain() {
     <section class="card brl no"><h2>What never leaves this laptop</h2><ul><li>Patient names (also the ones you type here)</li><li>Patient codes and case numbers</li><li>Dates of birth and exact dates</li><li>Phone numbers and emails, even inside notes</li><li>Therapists' and doctors' names, admin notes, the PDFs</li><li>The key behind the random IDs</li></ul></section>
   </div>
   <section class="card"><h2>Choices</h2>
+    <div class="f" style="max-width:320px;margin-bottom:10px"><label for="brFrom">Only send records from</label><input type="date" id="brFrom" value="${esc(B.from || "")}"><span class="hint">Older records, such as trial weeks, stay on this laptop and are removed from the repository at the next update. Leave empty to send everything.</span></div>
     <label class="ck"><input type="checkbox" id="brNotes"${B.notes !== false ? " checked" : ""}> Include therapists' notes, with names, phone numbers, emails and dates removed</label>
     <label class="ck"><input type="checkbox" id="brNoC"${B.noConsent ? " checked" : ""}> Also include patients with no consent recorded <span class="muted small">(${plural(noC, "patient")} now)</span></label>
     <label class="ck"><input type="checkbox" id="brAuto"${B.auto !== false ? " checked" : ""}> Update by itself after new PDFs are added</label>
@@ -1210,6 +1236,74 @@ const trendCharts = s => {
   return a || b ? `<div class="charts">${a ? `<figure><figcaption>Outcome score by week <small>0–100, higher is better</small></figcaption>${sChart(wks.map(w => w.v), wks.map(w => niceS(w.w)))}</figure>` : ""}${b ? `<figure><figcaption>Pain by week <small>0–10, lower is better</small></figcaption>${sChart(painW, wks.map(w => niceS(w.w)), { max: 10, c: "o" })}</figure>` : ""}</div>` : "";
 };
 const band = (cap, title, ref, cls = "") => `<div class="band ${cls}"><div><span class="cap">${esc(cap)}</span><h1>${esc(title)}</h1></div><div class="bm"><span>Report date <b>${esc(nice(today()))}</b></span>${ref ? `<span>Report ID <b>${esc(ref)}</b></span>` : ""}</div></div>`;
+/* ---------- rehab wrap-ups from the phones (shared profiles in ../rehab.js) ---------- */
+const lvlTxt = (Pf, v) => window.MPR.ladLabel(Pf, v).replace(/^\S+ · /, "");
+function rehabCard(p, all) {
+  const RX = window.MPR; if (!RX) return "";
+  const pr = all.filter(s => s.attendance === "Present"), wr = pr.filter(s => s.w);
+  if (!wr.length && !p.closed) return "";
+  const Pf = RX.prof(p), L = Pf.lad, lad = L ? wr.filter(s => has(s.w.lad)).map(s => ({ v: Number(s.w.lad), l: niceS(s.date), t: `${dayName(s.date)} ${niceS(s.date)}` })) : [];
+  const fs = wr.flatMap(s => RX.firsts(s).map(f => [s.date, f])), ev = wr.flatMap(s => RX.events(s).map(e => [s.date, e]));
+  const hm = wr.filter(s => s.w.home && s.w.home !== "Not given"), hd = hm.filter(s => s.w.home === "Done daily").length, cpl = pr.filter(s => RX.complete(p, s).ok).length;
+  const last = wr[wr.length - 1], rt = RX.retestDue(p, all, today()), gt = RX.GOALT.find(g => g[0] === (p.goalType || "restore")), max = L ? Math.max(...L.o.map(o => o[0])) : 0;
+  return `<section class="card"><div class="row between"><h2>${Pf.icon} Rehab record</h2><span class="chip">${esc(Pf.name)} · ${esc(gt ? gt[1] : "Restore")}</span></div>
+   <div class="tiles">
+     ${L && lad.length ? `<div class="tile"><span>${esc(L.name)}</span><b>${lad[lad.length - 1].v}<small class="of"> of ${max}</small></b><small>${esc(lvlTxt(Pf, lad[lad.length - 1].v))}</small></div>` : ""}
+     <div class="tile" style="--c:var(--grn)"><span>Complete wrap-ups</span><b>${cpl}<small class="of"> of ${pr.length}</small></b><small>${pr.length ? Math.round(cpl * 100 / pr.length) + "% of sessions" : "—"}</small></div>
+     ${Pf.noHome ? "" : `<div class="tile" style="--c:var(--sky)"><span>Home practice done daily</span><b>${hm.length ? Math.round(hd * 100 / hm.length) + "%" : "—"}</b><small>${plural(hm.length, "visit")} with a home plan</small></div>`}
+     <div class="tile" style="--c:${ev.length ? "var(--red)" : "var(--grn)"}"><span>Safety events</span><b>${ev.length}</b><small>${ev.length ? esc(ev.slice(-2).map(x => x[1]).join(", ")) : "none recorded"}</small></div>
+   </div>
+   ${L && lad.length > 1 ? `<figure class="vc"><figcaption><b>${esc(L.name)}</b><span>Best level at each session${L.inv ? " · lower is better" : ""}</span></figcaption>${lineViz(lad, { title: L.name, max, unit: "" })}${tview("tvLad", ["Session", L.name], lad.map(x => [x.t, RX.ladLabel(Pf, x.v)]))}</figure>` : ""}
+   ${fs.length ? `<h3>First-time moments</h3><ol class="mtl">${fs.map(([d, f]) => `<li><b>${esc(niceS(d))}</b> ${esc(f)}</li>`).join("")}</ol>` : ""}
+   ${rt?.due ? `<p class="muted">🔁 Re-test due: ${esc(rt.what)} · ${rt.days} days since ${rt.last ? "the last re-test" : "the start"}</p>` : ""}
+   ${last ? `<details><summary>Latest wrap-up · ${esc(dayName(last.date))} ${esc(niceS(last.date))}</summary><dl class="wdl">${RX.describe(p, last).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl></details>` : ""}
+   ${p.closed ? `<p class="muted">Case closed on the phone on ${esc(nice(p.closed.at))}: ${esc(p.closed.reason)}${p.closed.result ? " · result " + esc(p.closed.result.toLowerCase()) : ""}${p.closed.note ? ". " + esc(p.closed.note) : ""}</p>` : ""}
+  </section>`;
+}
+/* for the premium reports: one headline, the milestones and the rehab measures of the period */
+function rehabDoc(p, ss) {
+  const RX = window.MPR; if (!RX) return "";
+  const Pf = RX.prof(p), L = Pf.lad, wr = ss.filter(s => s.attendance === "Present" && s.w);
+  if (!wr.length) return "";
+  const lv = L ? wr.filter(s => has(s.w.lad)) : [], fs = wr.flatMap(s => RX.firsts(s).map(f => [s.date, f])), ev = wr.flatMap(s => RX.events(s));
+  let head = "";
+  if (lv.length) { const a = lv[0], b = lv[lv.length - 1], dd = Math.max(1, daysBetween(a.date, b.date)), span = dd < 10 ? plural(dd, "day") : plural(Math.round(dd / 7), "week"); head = Number(a.w.lad) === Number(b.w.lad) ? `${L.name}: ${lvlTxt(Pf, b.w.lad)}` : `${lvlTxt(Pf, a.w.lad)} → ${lvlTxt(Pf, b.w.lad)} in ${span}`; }
+  else if (Pf.states) { const n = wr.filter(s => s.w.st1).length, r = wr.filter(s => s.w.st1 === "Just right").length; if (n) head = `Left the session calm, "just right", in ${r} of ${n} sessions`; }
+  const tests = {}; wr.forEach(s => Object.entries(s.w.tests || {}).forEach(([k, v]) => { (tests[k] ||= []).push(v); }));
+  const unit = k => ((Pf.tests || []).find(t => t[0] === k) || [])[1] || "";
+  const hm = wr.filter(s => s.w.home && s.w.home !== "Not given"), hd = hm.filter(s => s.w.home === "Done daily").length;
+  const rows = [...Object.entries(tests).map(([k, a]) => [k, (a.length > 1 ? `${a[0]} → ${a[a.length - 1]}` : a[0]) + " " + unit(k)]),
+    ...(hm.length && !Pf.noHome ? [["Home practice done daily", `${Math.round(hd * 100 / hm.length)}% of visits`]] : []),
+    ["Safety", ev.length ? `${plural(ev.length, "event")}: ${[...new Set(ev)].join(", ")}` : "No problems recorded"]];
+  return `${head ? `<div class="rhead"><span aria-hidden="true">${Pf.icon}</span><b>${esc(head)}</b></div>` : ""}
+   ${fs.length ? `<h2>Milestones</h2><ol class="mtl">${fs.map(([d, f]) => `<li><b>${esc(niceS(d))}</b> ${esc(f)}</li>`).join("")}</ol>` : ""}
+   <h2>Rehab measures</h2><table class="dt2"><tbody>${rows.map(([k, v]) => `<tr><th scope="row">${esc(k)}</th><td>${esc(v)}</td></tr>`).join("")}</tbody></table>`;
+}
+const OG = { pat: "Patterns seen", safe: "Safety", first: "First-time moments" };
+function otherList() {
+  const RX = window.MPR, m = {}; if (!RX) return [];
+  pats().forEach(p => sessOf(p.id).forEach(s => Object.entries(s.w?.oth || {}).forEach(([g, v]) => { const t = String(v || "").trim(); if (!t) return; const pf = RX.profileOf(p), k = pf + "|" + g + "|" + t.toLowerCase(); const o = m[k] ||= { k, pf, g, t, n: 0, last: "" }; o.n++; if (s.date > o.last) o.last = s.date; })));
+  return Object.values(m).sort((a, b) => b.n - a.n || b.last.localeCompare(a.last));
+}
+function rehabReview(care, from, now) {
+  const RX = window.MPR; if (!RX) return "";
+  const rows = {}, ev = [], fs = [];
+  care.forEach(p => sessOf(p.id).filter(s => s.date >= from && s.date <= now && s.attendance === "Present").forEach(s => {
+    const t = s.therapist || "—", o = rows[t] ||= { t, n: 0, ok: 0, miss: {} }, c = RX.complete(p, s); o.n++;
+    if (c.ok) o.ok++; else c.miss.forEach(m => { o.miss[m[0]] = (o.miss[m[0]] || 0) + 1; });
+    RX.events(s).forEach(e => ev.push({ p, d: s.date, e })); RX.firsts(s).forEach(f => fs.push({ p, d: s.date, f }));
+  }));
+  const T = Object.values(rows).sort((a, b) => a.ok / a.n - b.ok / b.n), ol = otherList(), pick = new Set(store.get("set/otherPick")?.keys || []);
+  return `<div class="grid g2" style="margin-top:18px">
+    <section class="card"><h2>After-therapy wrap-ups</h2><p class="muted small">Last 4 weeks · complete means every key tap was made</p>${T.length ? `<div class="tw"><table class="t"><thead><tr><th scope="col">Therapist</th><th scope="col" class="n">Sessions</th><th scope="col">Complete</th><th scope="col">Missed most often</th></tr></thead><tbody>${T.map(o => `<tr><td>${esc(o.t)}</td><td class="n">${o.n}</td><td>${pctChip(Math.round(o.ok * 100 / o.n))}</td><td>${esc(Object.entries(o.miss).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([k, n]) => `${k.toLowerCase()} (${n})`).join(", ") || "—")}</td></tr>`).join("")}</tbody></table></div>` : '<p class="muted">No wrap-ups yet. They arrive with the weekly PDFs once therapists use the new cards.</p>'}</section>
+    <section class="card"><h2>Milestones and safety</h2><p class="muted small">Last 4 weeks</p>
+      ${fs.length ? `<h3>★ First-time moments (${fs.length})</h3><ol class="mtl">${fs.sort((a, b) => b.d.localeCompare(a.d)).slice(0, 12).map(x => `<li><b>${esc(niceS(x.d))}</b> <a href="#patient/${esc(x.p.id)}">${esc(dn(x.p))}</a> · ${esc(x.f)}</li>`).join("")}</ol>` : '<p class="muted">No first-time moments recorded yet.</p>'}
+      <h3>⚠ Safety events (${ev.length})</h3>${ev.length ? `<ul class="mtl">${ev.sort((a, b) => b.d.localeCompare(a.d)).slice(0, 12).map(x => `<li><b>${esc(niceS(x.d))}</b> <a href="#patient/${esc(x.p.id)}">${esc(dn(x.p))}</a> · ${esc(x.e)}</li>`).join("")}</ul>` : '<p class="muted">None recorded.</p>'}</section>
+  </div>
+  <section class="card"><div class="row between"><h2>Therapists' own words</h2>${ol.length ? `<button class="btn sm" data-act="otherCopy">Copy the chosen list</button>` : ""}</div>
+    <p class="muted small">What therapists typed under "Other" in the wrap-up. Tick the ones that should become a button for everyone at the next app update, then copy the list. Check that no names are in it before you share it.</p>
+    ${ol.length ? `<div class="tw"><table class="t"><thead><tr><th scope="col">Add</th><th scope="col">Typed</th><th scope="col">Where</th><th scope="col">Profile</th><th scope="col" class="n">Times</th></tr></thead><tbody>${ol.slice(0, 60).map(o => `<tr><td><input type="checkbox" data-act="otherPick" data-k="${esc(o.k)}" aria-label="Add ${esc(o.t)} at the next update"${pick.has(o.k) ? " checked" : ""}></td><td>${esc(o.t)}</td><td>${esc(OG[o.g] || o.g)}</td><td>${esc(RX.PROFILES[o.pf]?.name || o.pf)}</td><td class="n">${o.n}</td></tr>`).join("")}</tbody></table></div>` : '<p class="muted">Nothing typed under "Other" yet.</p>'}</section>`;
+}
 function docProgress(id, from, to, title, periodTxt, phrase) {
   const s = stats(id, from, to), p = s.p, last = s.notes[s.notes.length - 1] || {}, ref = rid(title, id, from, to);
   const nowV = s.daily.length ? s.daily[s.daily.length - 1].v : null, startV = s.daily.length > 1 ? s.daily[0].v : null;
@@ -1220,7 +1314,7 @@ function docProgress(id, from, to, title, periodTxt, phrase) {
   <div class="sumb">${ed("summary", autoSummary(p, s, phrase || "in " + periodTxt))}</div>
   <div class="kpi">${kpi("Sessions attended", `${s.present.length}${s.planned ? `<small>of ${s.planned}</small>` : ""}`)}${kpi("Attendance", s.attPct === null ? "—" : s.attPct + "%")}${kpi("Therapy time", fmtH(s.minutes))}${kpi("Pain now", painNow === null ? "—" : `${painNow}<small>/ 10</small>`, s.painChange ? `${s.painChange < 0 ? "Down" : "Up"} ${Math.abs(s.painChange)} in this period` : "")}${kpi("Outcome change", changeTxt(s.change))}</div>
   ${cvLine(s.present)}
-  <h2>Progress at a glance</h2>${measList(s.meas, "first", "last", "Start", "Now")}
+  <h2>Progress at a glance</h2>${rehabDoc(p, sessOf(id).filter(x => x.date >= from && x.date <= to))}${measList(s.meas, "first", "last", "Start", "Now")}
   ${trendCharts(s)}
   <div class="two"><div><h2>Attendance</h2>${attCal(s.ss, from, to)}</div><div>${goals || `<h2>Therapy given</h2>${chips(s.acts)}`}</div></div>
   <div class="two">${goals ? `<div><h2>Therapy given</h2>${chips(s.acts)}</div>` : ""}<div><h2>Home exercises</h2>${hepTable(s.ex, false)}</div></div>
@@ -1237,9 +1331,9 @@ function docDischarge(id) {
   ${band("Discharge Summary", `${nice(p.startDate || first)} – ${nice(dd)}`, ref, "dis")}
   <div class="top2">${idBlock(p, [["Admitted", nice(p.startDate || first)], ["Discharged", nice(dd)]])}${heroOutcome(disV, admV, ch, s.overall, "Admission", "At discharge")}</div>
   <div class="kpi">${kpi("Sessions attended", String(s.present.length))}${kpi("Weeks of care", String(weeks))}${kpi("Therapy time", fmtH(s.minutes))}${kpi("Attendance", s.attPct === null ? "—" : s.attPct + "%")}${kpi("Outcome change", changeTxt(ch))}</div>
-  <div class="two"><div><h2>Reason for discharge</h2>${ed("reason", "Goals achieved; continuing with a home programme.")}</div><div><h2>Condition at discharge</h2>${ed("condition", [lastWk.overall, lastWk.functional].filter(Boolean).join(" ") || autoSummary(p, s, "during treatment"))}</div></div>
+  <div class="two"><div><h2>Reason for discharge</h2>${ed("reason", p.closed ? [p.closed.reason, p.closed.result && "Result: " + p.closed.result.toLowerCase(), p.closed.note].filter(Boolean).join(". ") + "." : "Goals achieved; continuing with a home programme.")}</div><div><h2>Condition at discharge</h2>${ed("condition", [lastWk.overall, lastWk.functional].filter(Boolean).join(" ") || autoSummary(p, s, "during treatment"))}</div></div>
   ${cvLine(s.present)}
-  <h2>Outcome: admission and discharge</h2>${measList(s.meas, "base", "lastEver", "Admission", "Discharge")}
+  <h2>Outcome: admission and discharge</h2>${rehabDoc(p, all)}${measList(s.meas, "base", "lastEver", "Admission", "Discharge")}
   ${trendCharts(s)}
   ${goalsBlock(p, s, "discharge")}
   <h2>Treatment provided</h2><p class="tp">${esc(fieldName(p.field))}</p>${chips(s.acts)}
@@ -1350,7 +1444,7 @@ function logRows(tab, from, to) {
     rows.sort((a, b) => b[0].localeCompare(a[0]) || a[3].localeCompare(b[3]));
     return { head: ["Date", "Therapist", "What", "Details"], rows: rows.map(r => r.slice(1)) };
   }
-  if (tab === "pdf") return { head: ["File", "Added", "From", "Clinic", "Week", "Reports"], rows: store.all("pkt").sort((a, b) => b.added.localeCompare(a.added)).map(k => [`<button class="btn sm" data-act="openPdf" data-h="${esc(k.hash)}">Open</button> ${esc(k.file)}`, `${nice(k.added.slice(0, 10))} ${hm(k.added)}`, k.kind === "cover" ? `${k.by} (compensated for ${k.coverFor})` : k.by, short(k.clinic), weekLabel(k.week), k.names.join(", ")]) };
+  if (tab === "pdf") return { head: ["File", "Added", "From", "Clinic", "Week", "Reports"], rows: store.all("pkt").sort((a, b) => b.added.localeCompare(a.added)).map(k => [k.src === "inbox" ? `<span class="chip">📡 Automatic</span> ${esc(k.file)}` : `<button class="btn sm" data-act="openPdf" data-h="${esc(k.hash)}">Open</button> ${esc(k.file)}`, `${nice(k.added.slice(0, 10))} ${hm(k.added)}`, k.kind === "cover" ? `${k.by} (compensated for ${k.coverFor})` : k.by, short(k.clinic), weekLabel(k.week), k.names.join(", ")]) };
   return { head: ["When", "What", "Details"], rows: store.all("log").sort((a, b) => b.at.localeCompare(a.at)).map(l => [`${nice(l.at.slice(0, 10))} ${hm(l.at)}`, ({ import: "PDF added", print: "Printed", save: "Saved", edit: "Edited", discharge: "Discharged", backup: "Backup", restore: "Restore", lock: "Passcode", review: "Reviewed", leave: "Leave", folder: "Folder", key: "Backup key", brain: "Brain" })[l.t] || l.t, l.text]) };
 }
 function downloadBlob(blob, name) { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000); }
@@ -1435,6 +1529,42 @@ const ACT = {
   brainSync: () => syncBrain(true),
   brainOff: async () => { if (!(await ask("Disconnect the brain?", "<p>REPORTS Admin forgets the access token. Everything already in your repository stays there.</p>", "Disconnect"))) return; await saveBrain({ tok: null, err: "" }); log("brain", "Disconnected the brain repository"); toast("Disconnected"); render(); },
   brainZip: async () => { toast("Preparing the ZIP…"); const r = await buildBrain(); downloadBlob(zipStore(Object.entries(r.files).sort((a, b) => a[0].localeCompare(b[0])).map(([n, t]) => ["motionplus-brain/" + n, t])), `MotionPlus brain ${today()}.zip`); log("brain", `Brain ZIP downloaded (${plural(r.counts.patients, "patient")})`); },
+  ibxMain: async el => {
+    const I = window.MPI, repo = $("#ibRepo").value.trim().replace(/^https?:\/\/github\.com\//, "").replace(/\.git$/, "").replace(/\/+$/, ""), useB = !!$("#ibUseB")?.checked, lt = ($("#ibTok")?.value || "").trim(), pt = $("#ibPTok").value.trim(), B = brainCfg();
+    if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return toast("Type the repository as owner/name, for example josesyson-physio/therapy_inbox");
+    if (!pt) return toast("Paste the token for phones");
+    IBX.busy = true; el.disabled = true; let done = false;
+    try {
+      const tok = useB && B.tok ? await unseal(B.tok) : lt; if (!tok) throw new Error("Paste this laptop's token");
+      const r1 = await I.gh(repo, tok, "GET", ""); if (!r1.ok) throw new Error("This laptop's token: " + I.words(r1));
+      if (r1.j?.private === false) throw new Error("This repository is public. Make it private on GitHub first.");
+      const r2 = await I.gh(repo, pt, "GET", ""); if (!r2.ok) throw new Error("Token for phones: " + I.words(r2));
+      const k = await I.newKeys();
+      const w = await I.gh(repo, pt, "PUT", `/contents/keys/main-${k.kid}.json`, { message: "REPORTS Admin: main laptop key", content: I.b64(new TextEncoder().encode(JSON.stringify({ kid: k.kid, pub: k.pub, n: "Dr. Jose", role: "main", at: new Date().toISOString() }, null, 2))) });
+      if (!w.ok) throw new Error("Token for phones can't write: " + I.words(w));
+      await saveIbx({ repo, role: "main", useBrain: !!(useB && B.tok), tok: useB && B.tok ? null : await seal(lt), ptok: await seal(pt), kid: k.kid, pub: k.pub, jwk: await seal(JSON.stringify(k.jwk)), clinics: Object.keys(I.CLN), approved: {}, pending: {}, ignored: {}, at: new Date().toISOString(), err: "" });
+      log("inbox", "Automatic inbox connected: " + repo); toast("Inbox connected. Show each clinic its QR"); done = true;
+    } catch (e) { toast(e.message || String(e)); }
+    finally { IBX.busy = false; if (done) { render(); syncInbox(false); } else el.disabled = false; }
+  },
+  ibxSync: async () => { await syncInbox(true); },
+  ibxOff: async () => { if (!(await ask("Disconnect the inbox?", "<p>This laptop stops reading new records. The keys are forgotten, so phones need a new QR if you connect again. Records already here stay.</p>", "Disconnect"))) return; await store.put("set/inbox", { repo: "" }); log("inbox", "Automatic inbox disconnected"); toast("Inbox disconnected"); render(); },
+  ibxQR: async el => {
+    const L = el.dataset.c; try { IBX.link = await ibxLink(L); } catch { return toast("Unlock REPORTS Admin first"); }
+    await ask(`${cName(L)}: scan once in REPORTS`, `<div class="ibqr">${qrSvg(IBX.link)}</div><p class="muted small">On the phone: REPORTS → My account → <b>Scan clinic QR</b>, or point the phone's camera at it. Opens on: ${esc(ibxReaders(L).map(r => r.n).join(", "))}.</p><p><button class="btn sm" data-act="ibxCopy">Copy the setup link</button></p><p class="muted small">Show this in person. It holds the phones' inbox token, so don't post it in a group.</p>`, "Done", "Close");
+  },
+  ibxCopy: async () => { try { await navigator.clipboard.writeText(IBX.link); toast("Setup link copied. Send it only to that therapist"); } catch { prompt("Copy the setup link", IBX.link); } },
+  ibxFile: async el => {
+    const X = ibxCfg(), L = el.dataset.c, I = window.MPI;
+    const code = I.code("MPA1.", { r: X.repo, t: await unseal(X.ptok), c: L, main: { kid: X.kid, pub: X.pub, n: "Dr. Jose" } });
+    downloadBlob(new Blob([JSON.stringify({ f: "mp-admin-setup/1", clinic: I.CLN[L], note: "Open this file in REPORTS Admin → Inbox on the clinic admin's laptop. Keep it private: it contains the inbox token.", code }, null, 2)], { type: "application/json" }), `REPORTS Admin setup - ${cName(L)}.json`);
+    log("inbox", `Setup file made for the ${cName(L)} admin laptop`); toast("Setup file saved. Give it only to that clinic's admin");
+  },
+  ibxApprove: async el => { const X = ibxCfg(), k = X.pending?.[el.dataset.k]; if (!k) return; const pend = { ...X.pending }; delete pend[k.kid]; await saveIbx({ approved: { ...(X.approved || {}), [k.kid]: k }, pending: pend }); log("inbox", `Approved the ${cName(k.clinic)} admin laptop`); toast("Approved. Show that clinic's QR to the phones again so they include it"); render(); },
+  ibxIgnore: async el => { const X = ibxCfg(), k = X.pending?.[el.dataset.k]; if (!k) return; const pend = { ...X.pending }; delete pend[k.kid]; await saveIbx({ ignored: { ...(X.ignored || {}), [k.kid]: 1 }, pending: pend }); toast("Ignored"); render(); },
+  ibxRemove: async el => { const X = ibxCfg(), ap = { ...(X.approved || {}) }, k = ap[el.dataset.k]; if (!k) return; delete ap[k.kid]; await saveIbx({ approved: ap, ignored: { ...(X.ignored || {}), [k.kid]: 1 } }); log("inbox", `Removed the ${cName(k.clinic)} admin laptop`); toast("Removed. Show the clinic's QR again so phones stop locking for it"); render(); },
+  otherPick: async el => { const k = el.dataset.k, cur = new Set(store.get("set/otherPick")?.keys || []); if (el.checked) cur.add(k); else cur.delete(k); await store.put("set/otherPick", { keys: [...cur] }); toast(el.checked ? "Added to the list for the next update" : "Removed from the list"); },
+  otherCopy: async () => { const RX = window.MPR, pick = new Set(store.get("set/otherPick")?.keys || []), l = otherList().filter(o => pick.has(o.k)); if (!l.length) return toast("Tick at least one first"); const txt = "Add to the REPORTS wrap-up buttons:\n" + l.map(o => `- ${RX.PROFILES[o.pf]?.name || o.pf} · ${OG[o.g] || o.g}: ${o.t} (${plural(o.n, "time")})`).join("\n"); try { await navigator.clipboard.writeText(txt); toast("Copied. Paste it into your message"); } catch { prompt("Copy this list", txt); } },
   revFlags: async el => { const p = P(el.dataset.id); if (!p) return; const f = flagsOf(p), until = addDays(today(), 14); if (!f.length) return; await store.putMany(f.map(x => ["rev/" + p.id + "_" + x.k, { k: x.k, at: new Date().toISOString(), until }])); log("review", `Reviewed ${dn(p)}: ${f.map(x => FLAGS[x.k].t).join(", ")}`); toast("Marked reviewed. Hidden for 2 weeks"); render(); },
   chk: async el => { const k = el.dataset.k; await store.put("chk/" + k, { at: new Date().toISOString() }); log("review", `Leave check marked checked: ${k.split("|").slice(0, 2).join(" ")}`); toast("Marked checked"); render(); },
   noteLeave: el => noteLeave(el.dataset || {}),
@@ -1503,7 +1633,9 @@ const ACT = {
     if (!(await checkPin(a))) return toast("The current passcode is wrong.");
     if (!okPin(b) || b !== c) return toast("New passcode: 4–12 digits, typed the same twice.");
     const BB = store.get("set/brain"); let tk = null; if (BB?.tok) { try { tk = await unseal(BB.tok, await vaultKey(a)); } catch {} }
+    const XX = store.get("set/inbox"), oldK = await vaultKey(a), ib = {}; if (XX) for (const k of ["tok", "ptok", "jwk"]) if (XX[k]) { try { ib[k] = await unseal(XX[k], oldK); } catch {} }
     await setPin(b); VAULT = await vaultKey(b); if (tk) await saveBrain({ tok: await seal(tk) });
+    if (Object.keys(ib).length) { const up = {}; for (const [k, v] of Object.entries(ib)) up[k] = await seal(v); await saveIbx(up); }
     log("lock", "Passcode changed"); toast("Passcode changed");
   },
   erase: async () => { if ($("#eraseT").value.trim() !== "ERASE") return toast("Type ERASE in capitals to confirm."); await store.clear(); dirty(); EDIT = null; location.hash = "home"; showGate("create"); appEl.hidden = true; LOCK.on = true; }
@@ -1536,7 +1668,9 @@ $("#lockB").onclick = () => lock();
    activities, exercises and notes with names removed, by month and day in care.
    Never leaves: names, patient codes, case numbers, dates of birth, exact dates, phone numbers, emails,
    admin notes, therapists' names (random IDs instead), the PDFs. The key behind the random IDs stays here. */
-const brainCfg = () => setting("brain", { repo: "", branch: "", notes: true, noConsent: false, auto: true });
+const brainCfg = () => setting("brain", { repo: "", branch: "", notes: true, noConsent: false, auto: true, from: "2027-01-04" });
+const brainSess = id => { const f = brainCfg().from || ""; return sessOf(id).filter(s => !f || s.date >= f); };
+const brainWkOk = mon => { const f = brainCfg().from || ""; return !f || addDays(mon, 6) >= f; };
 const saveBrain = patch => store.put("set/brain", { ...(store.get("set/brain") || {}), ...patch });
 const escRe = s => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const hex = u => [...new Uint8Array(u)].map(b => b.toString(16).padStart(2, "0")).join("");
@@ -1575,39 +1709,45 @@ const DAYNAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 async function buildBrain(onlyId) {
   const B = brainCfg(), mk = await idMaker(await brainSalt()), I = idx(), at = new Date().toISOString();
   const staff = [...new Set([...store.all("thr").map(t => t.name), ...(roster() || []).flatMap(b => b.names || [])].filter(Boolean))];
-  const pool = pats().filter(p => (!p.coverOnly || p.linkTo === "none") && sessOf(p.id).length), okC = p => !!(p.consent || p.paperConsent);
-  const list = pool.filter(p => (B.noConsent || okC(p)) && (!onlyId || p.id === onlyId));
+  const pool = pats().filter(p => (!p.coverOnly || p.linkTo === "none") && brainSess(p.id).length), okC = p => !!(p.consent || p.paperConsent);
+  const list = pool.filter(p => (B.noConsent || okC(p)) && (!onlyId || p.id === onlyId)), from = B.from || "";
   const T = n => n ? mk("t", slug(n), 8) : Promise.resolve("");
   const files = {}, S = {}, W = {}, A = [], PR = [], acts = {};
   const jl = a => a.map(o => JSON.stringify(o)).join("\n") + (a.length ? "\n" : "");
   for (const p of list) {
-    const id = await mk("p", p.id, 10), clean = scrubber(p, staff), ss = sessOf(p.id), d0 = ss[0].date, last = ss[ss.length - 1].date;
+    const id = await mk("p", p.id, 10), clean = scrubber(p, staff), ss = brainSess(p.id), d0 = ss[0].date, last = ss[ss.length - 1].date;
     const day = d => daysBetween(d0, d), wkNo = d => Math.floor(daysBetween(monday(d0), monday(d)) / 7) + 1, meas = measOf(p.id), st = stats(p.id, d0, last);
     for (const s of ss) {
       const pct = {}; meas.forEach(m => { const v = norm(m.sc, s.scores?.[m.k]); if (v !== null) pct[m.n] = Math.round(v); });
       const a = Object.keys(s.acts || {}).filter(k => s.acts[k]); if (s.attendance === "Present") a.forEach(k => { acts[k] = (acts[k] || 0) + 1; });
       const o = { pid: id, ym: ym(s.date), day: day(s.date), week: wkNo(s.date), weekday: DAYNAMES[parse(s.date).getDay()], therapist: await T(s.therapist), compensating: !!s.cover, attendance: s.attendance || "", minutes: s.attendance === "Present" ? Number(s.duration) || 0 : 0,
         scores: s.scores || {}, score_pct: pct, avg_pct: round(dayScore(p.id, s)), pain: has(s.pain) ? Number(s.pain) : null, status: s.status || "", activities: a,
-        exercises: (s.exercises || []).filter(x => x.name).map(x => ({ name: clean(x.name), sets: x.sets || "", reps: x.reps || "", hold: x.hold || "", freq: x.freq || "", ...(B.notes && x.remarks ? { cue: clean(x.remarks) } : {}) })) };
+        exercises: (s.exercises || []).filter(x => x.name).map(x => ({ name: clean(x.name), sets: x.sets || "", reps: x.reps || "", hold: x.hold || "", freq: x.freq || "", ...(x.lvl ? { level: clean(x.lvl) } : {}), ...(x.how ? { how_it_went: x.how } : {}), ...(x.vs ? { vs_last_time: x.vs } : {}), ...(B.notes && x.remarks ? { cue: clean(x.remarks) } : {}) })) };
+      const rw = window.MPR && s.attendance === "Present" ? window.MPR.brainRow(p, s, B.notes ? clean : () => "[note]") : null; if (rw) o.rehab = rw;
       if (B.notes) o.note = clean([s.remarks, s.actNotes].filter(Boolean).join(" "));
       (S[o.ym] ||= []).push(o);
     }
-    const wks = [...Object.values(I.wk.get(p.id) || {}), ...(I.linked.get(p.id) || []).flatMap(c => Object.values(I.wk.get(c) || {}))].sort((a, b) => a._mon.localeCompare(b._mon));
+    const wks = [...Object.values(I.wk.get(p.id) || {}), ...(I.linked.get(p.id) || []).flatMap(c => Object.values(I.wk.get(c) || {}))].filter(w => brainWkOk(w._mon)).sort((a, b) => a._mon.localeCompare(b._mon));
     const notes = [];
     for (const w of wks) {
       const o = { pid: id, ym: ym(w._mon), week: wkNo(w._mon), therapist: await T(w.therapist || w.handoverBy) };
       if (B.notes) [["overall", w.overall], ["functional", w.functional], ["barriers", w.barriers], ["plan", w.next], ["family_message", w.comments], ["handover", w.handover]].forEach(([k, v]) => { const c = clean(v); if (c) o[k] = c; });
       const hep = (w.hep || []).filter(x => x.name).map(x => ({ name: clean(x.name), sets: x.sets || "", reps: x.reps || "", hold: x.hold || "", freq: x.freq || "" })); if (hep.length) o.home_programme = hep;
+      if (w.gp && Object.values(w.gp).some(Boolean)) o.goal_progress = Object.fromEntries(Object.entries(w.gp).filter(([, v]) => v));
+      if (w.use) o.used_at_home_or_school = w.use; if (w.fam) o.family_view = Number(w.fam);
+      if (w.plan && Object.values(w.plan).some(Boolean)) o.next_week_plan = Object.fromEntries(Object.entries(w.plan).filter(([, v]) => v).map(([k, v]) => [clean(k), v]));
       if (Object.keys(o).length > 4) { (W[o.ym] ||= []).push(o); notes.push(o); }
     }
-    (store.get("asm/" + p.id) || []).forEach(x => { const d = String(x.date || x.at || "").slice(0, 10); A.push({ pid: id, tool: x.title || x.tool || "", result: String(x.big ?? x.value ?? ""), ...(B.notes && x.summary ? { summary: clean(x.summary) } : {}), day: /^\d{4}-\d{2}-\d{2}$/.test(d) ? day(d) : null }); });
+    (store.get("asm/" + p.id) || []).forEach(x => { const d = String(x.date || x.at || "").slice(0, 10); if (from && !(d >= from)) return; A.push({ pid: id, tool: x.title || x.tool || "", result: String(x.big ?? x.value ?? ""), ...(B.notes && x.summary ? { summary: clean(x.summary) } : {}), day: /^\d{4}-\d{2}-\d{2}$/.test(d) ? day(d) : null }); });
     const ch = avg(st.meas.filter(m => m.sc !== "mas" && m.base && m.lastEver).map(m => m.lastEver.v - m.base.v));
-    const P = { pid: id, clinic: short(p.clinic), therapy: fieldName(p.field), age: Number(p.age) || null, sex: p.sex || "", diagnosis: clean(p.diagnosis), condition_group: dxGroup(p.diagnosis), goals: [p.goal1, p.goal2, p.goal3].filter(Boolean).map(clean),
+    const RXp = window.MPR, pf = RXp ? RXp.profileOf(p) : "";
+    const P = { pid: id, clinic: short(p.clinic), therapy: fieldName(p.field), age: Number(p.age) || null, sex: p.sex || "", diagnosis: clean(p.diagnosis), condition: p.dxk || "", condition_group: dxGroup(p.dxk ? p.dxk + " " + (p.diagnosis || "") : p.diagnosis), profile: pf, goal_type: p.goalType || "restore", side: p.side || "", stage: p.stage || "", severity: p.sev || "", consent_by: p.consentBy || "", goals: [p.goal1, p.goal2, p.goal3].filter(Boolean).map(clean),
       sessions_planned_per_week: Number(p.plan) || null, start_month: ym(d0), days_in_care: day(last), injury_to_start_days: /^\d{4}-\d{2}-\d{2}$/.test(p.injuryDate || "") ? daysBetween(p.injuryDate, d0) : null,
       status: isDischarged(p) ? "discharged" : p.active === false ? "paused" : "active", discharged_day: isDischarged(p) && p.dischargeDate ? day(p.dischargeDate) : null, consent: okC(p), therapists: await Promise.all(therapistsOf(p).map(T)),
       sessions: ss.length, attended: st.present.length, absent: st.absent.length, cancelled: st.cancelled.length, minutes: st.minutes, attendance_pct: st.attPct,
       measures: st.meas.filter(m => m.base || m.lastEver).map(m => ({ name: m.n, scale: m.sc, start: m.base?.raw ?? null, start_pct: m.base ? round(m.base.v) : null, latest: m.lastEver?.raw ?? null, latest_pct: m.lastEver ? round(m.lastEver.v) : null, change: m.base && m.lastEver ? round(m.lastEver.v - m.base.v) : null })),
-      change_since_start: round(ch), outcome_last_4_weeks: stats(p.id, addDays(last, -27), last).overall };
+      change_since_start: round(ch), outcome_last_4_weeks: stats(p.id, addDays(last, -27), last).overall,
+      ...(p.closed ? { closed: { reason: p.closed.reason || "", result: p.closed.result || "", family_view: Number(p.closed.fam) || null, day: /^\d{4}-\d{2}-\d{2}$/.test(p.closed.at || "") ? day(p.closed.at) : null, ...(B.notes && p.closed.note ? { note: clean(p.closed.note) } : {}) } } : {}) };
     PR.push(P);
     const wk = trimWeeks(st.weekly), pw = w => { const v = st.pain.filter(x => x.d >= w.w && x.d <= addDays(w.w, 6)).map(x => x.v); return v.length ? round(avg(v), 1) : "–"; };
     const L = [`# Case ${id}`, "", `${P.therapy || "Therapy"} · ${P.clinic || "MotionPlus Physio"}`, [P.age ? P.age + " years" : "", P.sex].filter(Boolean).join(", ") + (P.diagnosis ? ` · ${P.diagnosis}` : ""),
@@ -1618,6 +1758,17 @@ async function buildBrain(onlyId) {
     if (st.acts.length) L.push("## Therapy given", st.acts.slice(0, 15).map(([a, n]) => `${a} (${n})`).join(", "), "");
     if (st.ex.length) L.push("## Latest home programme", ...st.ex.map(x => `- ${clean(x.name)}: ${[x.sets && x.sets + " sets", x.reps && x.reps + " reps", x.hold && x.hold + " s hold", x.freq].filter(Boolean).join(", ") || "as taught"}`), "");
     if (notes.some(n => n.functional || n.overall || n.barriers || n.plan || n.handover)) L.push("## Therapist notes", ...notes.filter(n => n.functional || n.overall || n.barriers || n.plan || n.handover).map(n => `- Week ${n.week}: ${[n.functional || n.overall, n.barriers && "Barriers: " + n.barriers, n.plan && "Plan: " + n.plan, n.handover && "Handover: " + n.handover].filter(Boolean).join(" · ")}`), "");
+    if (RXp) {
+      const Pf = RXp.prof(p), wr = ss.filter(x => x.attendance === "Present" && x.w), rl = [];
+      if (Pf.lad) { const lv = wr.filter(x => has(x.w.lad)); if (lv.length) rl.push(`${Pf.lad.name}${Pf.lad.inv ? " (lower is better)" : ""}: ${lv.map(x => `day ${day(x.date)} ${x.w.lad}`).join(", ")}`); }
+      if (Pf.states) { const n = wr.filter(x => x.w.st1).length; if (n) rl.push(`Left the session "just right" in ${wr.filter(x => x.w.st1 === "Just right").length} of ${n} sessions`); }
+      const fs = wr.flatMap(x => RXp.firsts(x).map(f => `day ${day(x.date)}: ${clean(f)}`)), ev = wr.flatMap(x => RXp.events(x).map(e => `day ${day(x.date)}: ${clean(e)}`));
+      if (fs.length) rl.push("First-time moments: " + fs.join("; "));
+      rl.push(ev.length ? "Safety: " + ev.join("; ") : "Safety: no problems recorded");
+      const hm = wr.filter(x => x.w.home && x.w.home !== "Not given"); if (hm.length && !Pf.noHome) rl.push(`Home practice done daily at ${Math.round(hm.filter(x => x.w.home === "Done daily").length * 100 / hm.length)}% of visits`);
+      if (p.closed) rl.push(`Closed: ${p.closed.reason}${p.closed.result ? ", result " + p.closed.result.toLowerCase() : ""}`);
+      if (wr.length) L.push(`## Rehab (${Pf.name}, goal: ${P.goal_type})`, ...rl.map(x => "- " + x), "");
+    }
     L.push(`Outcome change since start: ${sgn(P.change_since_start)} points · last 4 weeks: ${P.outcome_last_4_weeks}`, "");
     files[`cases/${id}.md`] = L.join("\n");
   }
@@ -1631,6 +1782,7 @@ async function buildBrain(onlyId) {
   Object.keys(W).sort().forEach(m => { files[`data/weeks/${m}.jsonl`] = jl(W[m].sort((x, y) => x.pid.localeCompare(y.pid) || x.week - y.week)); });
   if (A.length) files["data/assessments.jsonl"] = jl(A.sort((x, y) => x.pid.localeCompare(y.pid) || (x.day ?? 0) - (y.day ?? 0)));
   files["data/scales.json"] = JSON.stringify({ scales: SC(), therapies: store.get("meta/fields") || {} }, null, 2) + "\n";
+  if (window.MPR) files["data/dictionary.json"] = JSON.stringify({ about: "What each rehab field in data/sessions means. Each session's rehab object follows its patient's profile.", profiles: window.MPR.dictionary(), session_fields: { tolerance: window.MPR.TOL, engagement: window.MPR.ENG, home_carry_over: window.MPR.HOME, exercise_how_it_went: window.MPR.HOW, exercise_vs_last_time: window.MPR.VS.map(v => v[0]), hands_on_help: Object.values(window.MPR.HELP), weekly_goal_progress: window.MPR.GP, used_at_home_or_school: window.MPR.USE, family_view: Object.fromEntries(window.MPR.FACES.map(f => [f[0], f[2]])), closing_reasons: window.MPR.CLOSE, closing_result: window.MPR.RESULT, goal_types: Object.fromEntries(window.MPR.GOALT.map(g => [g[0], g[2]])) } }, null, 2) + "\n";
   files["insights/summary.json"] = JSON.stringify(ins, null, 2) + "\n";
   const tab = (o, first) => [`| ${first} | Patients | Sessions | Attendance | Therapy hours | Average change | Change per 4 weeks |`, "|---|---|---|---|---|---|---|", ...Object.entries(o).map(([k, v]) => `| ${k} | ${v.patients} | ${v.sessions} | ${v.attendance_pct ?? "–"}% | ${v.therapy_hours} | ${sgn(v.average_change)} | ${sgn(v.average_change_per_4_weeks)} |`)].join("\n");
   files["insights/summary.md"] = [`# What the brain shows so far`, "", `${plural(PR.length, "patient")}, ${plural(nS, "session")} and ${plural(nW, "weekly note")} from ${months[0] || "–"} to ${months[months.length - 1] || "–"}. Change is in points out of 100 on each patient's outcome measures, from the first to the latest score. These are plain averages, a starting point for questions, not proof.`, "",
@@ -1655,10 +1807,11 @@ So far: ${plural(c.patients, "patient")}, ${plural(c.sessions, "session")}, ${pl
 |---|---|
 | \`cases/P-….md\` | One readable story per patient: goals, outcome measures from start to latest, week by week scores and pain, therapy given, home programme, therapist notes |
 | \`data/patients.jsonl\` | One line per patient: clinic, therapy, age, sex, diagnosis, condition group, goals, days in care, attendance, measures, change since start |
-| \`data/sessions/YYYY-MM.jsonl\` | One line per session: day in care, weekday, therapist ID, attendance, minutes, raw scores and scores out of 100, pain, status, activities, exercises, note |
+| \`data/sessions/YYYY-MM.jsonl\` | One line per session: day in care, weekday, therapist ID, attendance, minutes, raw scores and scores out of 100, pain, status, activities, exercises (with level, how it went and how it compared with last time), the after-therapy wrap-up in \`rehab\`, note |
 | \`data/weeks/YYYY-MM.jsonl\` | Therapists' weekly notes: functional change, barriers, plan, message for the family, handover, home programme |
 | \`data/assessments.jsonl\` | Standardised assessments: tool, result, day in care |
 | \`data/scales.json\` | What every score means (assistance, participation, 1–5, Modified Ashworth, pain) |
+| \`data/dictionary.json\` | The 9 condition profiles and what every wrap-up field means: ladders and their levels, repetitions, tests, patterns, safety events, first-time moments |
 | \`insights/summary.md\` | Plain averages by therapy, condition and clinic, and the therapy used most |
 | \`brain.json\` | Counts and the time of the last update |
 
@@ -1863,5 +2016,113 @@ if ("serviceWorker" in navigator && (location.protocol === "https:" || location.
   if (!location.hash) history.replaceState(null, "", "#home");
   showGate(store.get("set/lock") ? "unlock" : "create");
 })();
-if (/[?&]test\b/.test(location.search)) window.ADMIN = { store, idx, importFiles, stats, flagsOf, docCheck, coverChecks, dirty, buildBrain, syncBrain, gitSha, zipStore, scanWith: async h => { FOLDER.h = h; FOLDER.perm = ""; return scanFolder(false, true); } };
+/* ---------- automatic inbox: locked records from the phones (locking code shared in ../inbox.js) ----------
+   Phones lock each record for the laptops that should read it and drop it in a private GitHub repository.
+   The main laptop reads every clinic; a clinic admin laptop reads only its own clinic. */
+const IBX = { busy: false, link: "" };
+const ibxCfg = () => setting("inbox", { repo: "", role: "", clinics: [], approved: {}, pending: {}, ignored: {} });
+const saveIbx = patch => store.put("set/inbox", { ...(store.get("set/inbox") || {}), ...patch });
+const ibxOn = () => { const X = ibxCfg(); return !!(X.repo && X.kid && X.jwk && X.ptok); };
+const cName = L => (window.MPI?.CLN[L] || L).split(",")[0];
+const b64txt = s => new TextDecoder().decode(Uint8Array.from(atob(String(s || "").replace(/\s+/g, "")), c => c.charCodeAt(0)));
+async function ibxTok(X = ibxCfg()) { if (X.role === "main") { if (X.useBrain) { const B = brainCfg(); if (B.tok) return unseal(B.tok); throw new Error("The Brain's token was removed. Connect the inbox again."); } return unseal(X.tok); } return unseal(X.ptok); }
+function ibxReaders(L, X = ibxCfg()) {
+  const me = { kid: X.kid, pub: X.pub, n: X.role === "main" ? "Dr. Jose" : cName(L) + " admin" }, out = X.role === "main" ? [me, ...Object.values(X.approved || {}).filter(a => a.clinic === L)] : [X.main, me];
+  return out.filter((r, i, a) => r && a.findIndex(x => x.kid === r.kid) === i).map(r => ({ kid: r.kid, pub: r.pub, n: r.n }));
+}
+async function ibxLink(L) { const X = ibxCfg(); return new URL("../", location.href).href + "#inbox=" + window.MPI.code("MPI1.", { r: X.repo, t: await unseal(X.ptok), c: L, k: ibxReaders(L, X) }); }
+function qrSvg(text) { const q = qrcode(0, "M"); q.addData(text, "Byte"); q.make(); return q.createSvgTag({ cellSize: 4, margin: 4, scalable: true, alt: "Setup QR for the REPORTS phone app" }); }
+async function syncInbox(loud = false) {
+  const X = ibxCfg(); if (!ibxOn() || !VAULT || LOCK.on || IBX.busy) return null;
+  IBX.busy = true; const I = window.MPI, now = new Date().toISOString();
+  try {
+    const tok = await ibxTok(X), jwk = JSON.parse(await unseal(X.jwk));
+    const r0 = await I.gh(X.repo, tok, "GET", ""); if (!r0.ok) throw new Error(I.words(r0));
+    if (r0.j?.private === false) throw new Error("The inbox repository is public. Make it private on GitHub first; nothing is read until then.");
+    const tr = await I.gh(X.repo, tok, "GET", `/git/trees/${encodeURIComponent(r0.j?.default_branch || "main")}?recursive=1`);
+    if (tr.status === 409 || tr.status === 404) { await saveIbx({ last: { at: now, n: 0 }, err: "" }); return { n: 0 }; }
+    if (!tr.ok) throw new Error(I.words(tr));
+    const tree = tr.j?.tree || [], mine = L => X.role === "main" || (X.clinics || []).includes(L);
+    const files = tree.filter(t => t.type === "blob" && /^inbox\/[SUEHB]\/\d{4}-\d{2}-\d{2}\/[^/]+\.json$/.test(t.path) && mine(t.path.split("/")[1]));
+    let n = 0, other = 0; const names = [];
+    for (const f of files) {
+      if (store.get("ibx/" + f.sha)) continue;
+      const b = await I.gh(X.repo, tok, "GET", `/git/blobs/${f.sha}`); if (!b.ok) throw new Error(I.words(b));
+      let d = null; try { d = await I.open(JSON.parse(b64txt(b.j.content)), X.kid, jwk); } catch { d = null; }
+      const ok = !!d && d.f === "mp-weekly/1" && /^\d{4}-\d{2}-\d{2}$/.test(d.week || "") && ymd(parse(d.week)) === d.week && Array.isArray(d.patients);
+      if (ok) { const r = await merge(d, "ibx-" + f.sha, { name: `${cName(f.path.split("/")[1])} · ${f.path.split("/").pop().slice(0, 13)}`, size: f.size || 0 }, null, true); n++; names.push(...r.names); } else other++;
+      await store.put("ibx/" + f.sha, { path: f.path, at: now, ok });
+    }
+    const up = { last: { at: now, n, other }, err: "", got: (X.got || 0) + n };
+    if (X.role === "main") {
+      const pend = { ...(X.pending || {}) };
+      for (const f of tree.filter(t => t.type === "blob" && /^keys\/[SUEHB]\/[0-9a-f]{12}\.json$/.test(t.path))) {
+        const kid = f.path.split("/")[2].slice(0, 12); if (X.approved?.[kid] || X.ignored?.[kid] || pend[kid] || kid === X.kid) continue;
+        const b = await I.gh(X.repo, tok, "GET", `/git/blobs/${f.sha}`); if (!b.ok) continue;
+        try { const k = JSON.parse(b64txt(b.j.content)); if (k.kid === kid && await I.kidOf(k.pub) === kid && I.CLN[k.clinic] && f.path.split("/")[1] === k.clinic) pend[kid] = { kid, pub: k.pub, clinic: k.clinic, n: String(k.n || cName(k.clinic) + " admin").slice(0, 60), at: String(k.at || now).slice(0, 25) }; } catch {}
+      }
+      up.pending = pend;
+      /* tidy: records older than 5 weeks that this laptop has already read */
+      for (const f of files.filter(f => f.path.split("/")[2] < addDays(today(), -35) && store.get("ibx/" + f.sha)).slice(0, 15))
+        await I.gh(X.repo, tok, "DELETE", "/contents/" + f.path, { message: "REPORTS Admin: tidy a record already read", sha: f.sha });
+    }
+    await saveIbx(up);
+    if (n) { log("import", `Automatic inbox: ${plural(n, "record")} added${names.length ? " (" + [...new Set(names)].slice(0, 6).join(", ") + ")" : ""}`); dirty(); scheduleBrain(); }
+    if (loud) toast(n ? `${plural(n, "new record")} added from the phones` : "Inbox checked. Nothing new");
+    return { n };
+  } catch (e) { await saveIbx({ err: e.message || String(e), last: { at: now, n: 0 } }); if (loud) toast(e.message || String(e)); return null; }
+  finally { IBX.busy = false; if (!LOCK.on && /^#(inbox|home|import)?$/.test(location.hash || "")) render(); }
+}
+setInterval(() => { if (!LOCK.on && ibxOn() && document.visibilityState === "visible") syncInbox(false); }, 5 * 60e3);
+function vInbox() {
+  const X = ibxCfg(), on = ibxOn(), I = window.MPI;
+  const ago = iso => { const m = Math.round((Date.now() - new Date(iso)) / 60000); return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : nice(iso.slice(0, 10)); };
+  const head = `<div class="head"><div><span class="eyebrow">AUTOMATIC INBOX</span><h1>Inbox</h1><p class="lead">Records come from the therapists' phones by themselves: no PDFs to import. Each phone locks every record so only the admin laptops of that clinic can open it, and drops it in your private GitHub repository. Free: no API keys, no billing.</p></div></div>`;
+  const priv = `<section class="card brl no"><h2>How it stays private</h2><ul><li>GitHub only ever holds locked files it cannot read</li><li>The keys that open them stay on the admin laptops, locked with the REPORTS Admin passcode</li><li>A clinic admin laptop reads only its own clinic</li><li>Phones keep their records too; the weekly PDF still works as a backup</li><li>Show the QR in person. It carries the phones' inbox token: never post it in a group</li></ul></section>`;
+  if (!on) {
+    const B = brainCfg();
+    VIEW.after = () => {
+      const u = $("#ibUseB"); if (u) u.onchange = () => { $("#ibTokF").hidden = u.checked; };
+      const f = $("#ibFile"); if (f) f.onchange = async () => {
+        const file = f.files?.[0]; f.value = ""; if (!file) return;
+        let c = null; try { const t = await file.text(); c = I.uncode("MPA1.", (() => { try { return JSON.parse(t).code; } catch { return t; } })()); } catch {}
+        if (!c || !c.r || !c.t || !I.CLN[c.c] || !c.main?.pub) return toast("This is not a REPORTS Admin setup file.");
+        if (!(await ask(`Set up this laptop for ${cName(c.c)}?`, `<p>This laptop will read the records of <b>${esc(cName(c.c))}</b> only. Dr. Jose approves it from his laptop, then shows the phones the QR again.</p>`, "Set up"))) return;
+        try {
+          const r = await I.gh(c.r, c.t, "GET", ""); if (!r.ok) throw new Error(I.words(r)); if (r.j?.private === false) throw new Error("The inbox repository is public. Ask Dr. Jose to make it private.");
+          const k = await I.newKeys(), label = `${cName(c.c)} admin`;
+          const w = await I.gh(c.r, c.t, "PUT", `/contents/keys/${c.c}/${k.kid}.json`, { message: `REPORTS Admin: ${label} laptop key`, content: I.b64(new TextEncoder().encode(JSON.stringify({ kid: k.kid, pub: k.pub, clinic: c.c, n: label, at: new Date().toISOString() }, null, 2))) });
+          if (!w.ok) throw new Error(I.words(w));
+          await saveIbx({ repo: c.r, role: "clinic", ptok: await seal(c.t), clinics: [c.c], main: { kid: c.main.kid, pub: c.main.pub, n: c.main.n || "Dr. Jose" }, kid: k.kid, pub: k.pub, jwk: await seal(JSON.stringify(k.jwk)), at: new Date().toISOString(), err: "" });
+          log("inbox", `This laptop set up as the ${label}`); toast("Set up. Ask Dr. Jose to approve this laptop, then show the clinic QR to the phones"); render(); syncInbox(false);
+        } catch (e) { toast(e.message || String(e)); }
+      };
+    };
+    return head + `<div class="grid g2">
+    <section class="card"><h2>Main laptop (Dr. Jose)</h2><p class="muted">Reads every clinic, sends to the Brain and lets clinic admin laptops join.</p>
+      <ol class="brsteps"><li>Make a private repository, for example <code>therapy_inbox</code>.</li><li>This laptop's token needs it: tick <code>therapy_inbox</code> in its repository access, with <b>Contents: Read and write</b>.</li><li>Make a second token for <b>phones</b>, for <code>therapy_inbox</code> only, Contents: Read and write. It goes inside the clinic QR codes.</li></ol>
+      <div class="f"><label for="ibRepo">Repository (owner/name)</label><input id="ibRepo" spellcheck="false" autocomplete="off" value="${esc(X.repo || (B.repo ? B.repo.split("/")[0] + "/therapy_inbox" : ""))}" placeholder="josesyson-physio/therapy_inbox"></div>
+      ${B.tok ? `<label class="ck"><input type="checkbox" id="ibUseB" checked> Use the Brain's token for this laptop (it must include the inbox repository)</label>` : ""}
+      <div class="f" id="ibTokF"${B.tok ? " hidden" : ""}><label for="ibTok">This laptop's token</label><input id="ibTok" type="password" spellcheck="false" autocomplete="off" placeholder="github_pat_…"></div>
+      <div class="f"><label for="ibPTok">Token for phones (therapy_inbox only)</label><input id="ibPTok" type="password" spellcheck="false" autocomplete="off" placeholder="github_pat_…"></div>
+      <p class="row" style="margin-top:12px"><button class="btn primary" data-act="ibxMain"${IBX.busy ? " disabled" : ""}>Connect the inbox</button></p></section>
+    <section class="card"><h2>Clinic admin laptop</h2><p class="muted">Dr. Jose makes a setup file for your clinic from his laptop. Open it here once.</p>
+      <div class="f"><label for="ibFile">Setup file from Dr. Jose</label><input type="file" id="ibFile" accept=".json,application/json"></div></section>
+    </div>` + priv;
+  }
+  const L = X.role === "main" ? Object.keys(I.CLN) : (X.clinics || []), pend = Object.values(X.pending || {}), appr = Object.values(X.approved || {});
+  const status = `<section class="card brs"><div class="brst"><div><span class="chip g">✓ Private repository</span> <span class="chip">${X.role === "main" ? "Main laptop · all clinics" : "Clinic admin · " + esc(L.map(cName).join(", "))}</span><h2>${esc(X.repo)}</h2>
+    <p class="muted">${IBX.busy ? "Checking now…" : X.last?.at ? `Last checked ${esc(ago(X.last.at))}${X.last.n ? ` · ${plural(X.last.n, "new record")}` : " · nothing new"}` : "Not checked yet"}. ${nf(X.got || 0)} records received so far. Checks by itself every 5 minutes while unlocked.</p>
+    ${X.err ? `<p class="brerr" role="alert"><b>Last check failed:</b> ${esc(X.err)}</p>` : ""}</div>
+    <div class="row"><button class="btn primary" data-act="ibxSync"${IBX.busy ? " disabled" : ""}>Check now</button><a class="btn" href="https://github.com/${esc(X.repo)}" target="_blank" rel="noopener">Open on GitHub</a><button class="btn ghost" data-act="ibxOff">Disconnect</button></div></div></section>`;
+  const qrs = `<section class="card"><h2>Clinic QR codes for the phones</h2><p class="muted">Each therapist scans their clinic's QR once in REPORTS (My account → Scan clinic QR, or with the phone camera). After that their records arrive here by themselves.</p>
+    <div class="ibq">${L.map(c => { const rd = ibxReaders(c, X); return `<div class="ibc"><b>${esc(cName(c))}</b><small>Opens on: ${esc(rd.map(r => r.n).join(", "))}</small><button class="btn sm" data-act="ibxQR" data-c="${c}">Show QR</button></div>`; }).join("")}</div></section>`;
+  const admins = X.role !== "main" ? "" : `<section class="card"><h2>Clinic admin laptops</h2>
+    ${pend.length ? `<div class="ibpend" role="status"><h3>Waiting for your approval</h3>${pend.map(k => `<div class="row between"><span><b>${esc(k.n)}</b> · ${esc(cName(k.clinic))} · joined ${esc(nice(String(k.at).slice(0, 10)))}</span><span class="row"><button class="btn sm primary" data-act="ibxApprove" data-k="${esc(k.kid)}">Approve</button><button class="btn sm ghost" data-act="ibxIgnore" data-k="${esc(k.kid)}">Ignore</button></span></div>`).join("")}<p class="muted small">Approve only a laptop you set up yourself. Phones that scan your QR afterwards also lock records for it.</p></div>` : ""}
+    ${appr.length ? `<ul class="mtl">${appr.map(k => `<li><b>${esc(k.n)}</b> · ${esc(cName(k.clinic))} <button class="btn sm ghost" data-act="ibxRemove" data-k="${esc(k.kid)}">Remove</button></li>`).join("")}</ul>` : '<p class="muted">No clinic admin laptops yet.</p>'}
+    <p class="muted small">Make a setup file for a clinic's admin. Give it to them in person or by a private message: it contains the phones' inbox token.</p>
+    <div class="row">${Object.keys(I.CLN).map(c => `<button class="btn sm" data-act="ibxFile" data-c="${c}">${esc(cName(c))}</button>`).join("")}</div></section>`;
+  return head + status + qrs + admins + priv;
+}
+if (/[?&]test\b/.test(location.search)) window.ADMIN = { store, idx, importFiles, stats, flagsOf, docCheck, coverChecks, dirty, buildBrain, syncBrain, gitSha, zipStore, syncInbox, ibxLink, ibxCfg, ibxReaders, scanWith: async h => { FOLDER.h = h; FOLDER.perm = ""; return scanFolder(false, true); } };
 })();

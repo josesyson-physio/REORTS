@@ -76,6 +76,21 @@ After changing files here, ask Claude to update the MotionPlus Records artifact 
 - **Points:** compensated sessions count for the therapist who gave them. A full-day leave is not counted as a day present.
 - **REPORTS Admin** adds compensated reports like weekly PDFs. Their sessions join the colleague's own record of the patient (same name and clinic), and leave and compensation show on Home, Therapists, Activity logs (Leave & compensation tab) and the therapist monthly report.
 
+## After-therapy wrap-up and condition profiles (phone app)
+
+- **One frame, nine profiles.** Every session ends with the same 4 cards: *What was done → Performance today → How it went → Firsts and home*. What is inside each card follows the patient's condition profile, chosen from the **Condition** list when the patient is added: Stroke & adult neuro, Spinal cord injury, CP & child development, Autism & sensory, Speech & language, Sports & ortho, Cancer rehab, ICU, Coma & low response. Shared definitions live in `rehab.js` (phone app, REPORTS Admin and the Brain all read the same file).
+- **Taps, not typing, after the session.** Goal worked on, hands-on help on a body map (light → moderate → full), cues, equipment and settings, aid, the profile's ladder (FAC, transfers, milestones, prompt level, return-to-activity stage, ECOG, ICU Mobility Scale, best response), repetitions as ranges, tests done today, tolerance, engagement, movement patterns, safety (*No problems* by default), first-time moments 🎉 and home carry-over. Profile extras: *Cleared to exercise today?* (cancer), ventilation, RASS and vitals start → end (ICU), stimulation and response (coma), arrival → leaving state (autism). An **Other** box is always there.
+- **One line per exercise:** amount, level, how it went (Easy · OK · Hard · Couldn't) and how it compared with last time.
+- **Patient setup:** the first field is the **patient code** (no names on phones), plus side, stage, severity (GMFCS, ASIA, ECOG or mild/moderate/severe), goal type (Restore · Maintain · Comfort) and who gave consent (patient, family or legal guardian).
+- **Saturday:** the weekly report adds a rehab summary (ladder change, firsts, safety, home practice), goal progress, *used at home or school?*, the family's view, and next week's plan per exercise (Keep · Progress · Change · Stop), which fills the home programme.
+- **Reminders and points:** a re-test reminder (every 4 weeks; ICU weekly, coma every 2 weeks), **Close case** with reason, result and the family's view, an end-of-day check for unfinished wrap-ups, a streak of complete-record days, and points for complete records, first-time moments and a step up the ladder.
+
+## Automatic inbox (phones → REPORTS Admin, no PDFs)
+
+- **Optional, free and locked.** After a therapist scans the clinic's QR once (My account → *Scan clinic QR*, or the phone camera), every saved record is locked on the phone (ECDH P-256 + AES-GCM, `inbox.js`) for the admin laptops of that clinic and dropped in a **private** GitHub repository (for example `therapy_inbox`). GitHub only holds locked files. The weekly PDF still works as a backup.
+- **REPORTS Admin → Inbox:** the main laptop (Dr. Jose) connects with its token plus a second token for phones (that repository only, Contents: Read and write), shows each clinic's QR, makes setup files for clinic admin laptops and approves them. A clinic admin laptop reads only its own clinic. Checks by itself every 5 minutes while unlocked; records already read are tidied after 5 weeks.
+- **Brain start date:** Brain → *Only send records from* (default 4 January 2027) keeps trial weeks out of the brain.
+
 ## Backup key (forgotten passcode)
 
 Each phone quietly makes one backup key (like `K7QM-4TRA`) when the passcode is set; the app does not show it. It travels inside every weekly PDF, so REPORTS Admin shows it on the therapist's page (hidden until **Show backup key**) and prints all keys on one sheet (**Therapists → Backup keys PDF**). If a therapist forgets the passcode, they tap **Use my backup key** on the passcode or lock screen, type the key Dr. Jose gives them, and choose a new passcode; their records stay on the phone.

@@ -17,6 +17,8 @@ const FIELDS = {
   neuro: { name: "Neuro Rehab & SCI", c: "n", col: "#1b5fa8", acts: ["Stretching", "ROM exercises", "Strengthening", "Trunk control", "Mat activities", "Transfers", "Standing / tilt table", "Weight bearing", "Gait training", "Balance training", "Coordination", "Functional training", "Electrotherapy", "Home program given", "Caregiver education"], meas: MOTOR, ex: 1, pain: 1 },
   sports: { name: "Sports & Ortho Rehab", c: "o", col: "#d88a00", acts: ["Pain management / modalities", "Manual therapy", "Mobility / ROM", "Strengthening", "Neuromuscular / proprioception", "Plyometrics", "Agility", "Sport-specific drills", "Return-to-play testing", "Taping / bracing", "Home program given", "Education"], meas: [], ex: 1, pain: 1 }
 };
+const MPR = window.MPR;
+Object.assign(FIELDS, MPR.FIELDS);
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const CLINIC_LOGO = { "MotionPlus Rehab, Shimoga": "logos/motionrehab.jpg", "UniQuorn Pediatric Ability Center, Hyderabad": "logos/uniquorn.jpg", "UniQuorn EduPlay, Hyderabad": "logos/uniquorn.jpg", "Smart Rehab, Hyderabad": "logos/smart.jpg", "Rewire Rehab Centre, Bijapur": "logos/rewire.jpg" };
 const clinicLogo = (c, h = 22) => CLINIC_LOGO[c] ? `<img src="${CLINIC_LOGO[c]}" alt="${esc(c.split(",")[0])}" style="height:${h}px;width:auto;background:#fff;border-radius:6px;padding:2px 4px;vertical-align:middle">` : "";
@@ -251,6 +253,24 @@ function render() {
 function greet() { const h = new Date().getHours(); return h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening"; }
 function myClinicPatients() { return plist().filter(p => p.active !== false && inClinic(p) && (!p.coverOnly || coverToday(p))); }
 function todayProgress() { const ps = myClinicPatients(), td = today(); const done = ps.filter(p => S.sessions[sessKey(p.id, td)]).length; return { ps, done, total: ps.length, pct: ps.length ? Math.round(done / ps.length * 100) : 100 }; }
+/* end-of-day check: today's sessions whose wrap-up still needs taps */
+function wrapOpen(d = today()) { return myClinicPatients().map(p => [p, S.sessions[sessKey(p.id, d)]]).filter(([p, s]) => s && s.attendance === "Present" && !MPR.complete(p, s).ok); }
+function wrapStreak() {
+  const n0 = me().toLowerCase(); let n = 0;
+  for (let i = 0; i < 60; i++) {
+    const d = addDays(today(), -i), ss = Object.values(S.sessions).filter(s => s.date === d && s.attendance === "Present" && (s.therapist || "").toLowerCase() === n0);
+    if (!ss.length) continue;
+    if (ss.every(s => MPR.complete(S.patients[s.patientId], s).ok)) n++; else break;
+  }
+  return n;
+}
+function wrapBar() {
+  const td = today(), all = myClinicPatients().filter(p => S.sessions[sessKey(p.id, td)]?.attendance === "Present");
+  if (!all.length) return "";
+  const open = wrapOpen(td), sk = wrapStreak();
+  if (!open.length) { if (!store.get("mp.wrapDone." + td, false)) { store.set("mp.wrapDone." + td, true); setTimeout(() => window.VIBE?.confetti(140), 300); } return `<div class="wrapbar done" role="status"><span>✅ All wrap-ups done today${sk > 1 ? ` · 🔥 ${sk} days in a row with complete records` : ""}</span></div>`; }
+  return `<div class="wrapbar"><span>✍️ ${open.length} wrap-up${open.length === 1 ? "" : "s"} still to finish today${sk ? ` · 🔥 ${sk}-day streak at stake` : ""}</span><div class="chips">${open.slice(0, 8).map(([p, s]) => `<button type="button" class="chip" data-wrap="${esc(p.id)}">${esc(pname(p))} · ${MPR.complete(p, s).miss.length} left</button>`).join("")}</div></div>`;
+}
 function vToday(){
  const td=today(),mon=monday(td),pr=todayProgress(),ps=pr.ps;
  const left=pr.total-pr.done, next=nextUnrecorded(), lvF=leaveOf()?.leave==="full";
@@ -260,7 +280,7 @@ function vToday(){
  <div class="rounds"><div class="dial" style="--pc:${pr.total?pr.pct:0}%"><b>${pr.done}<small>/${pr.total}</small></b></div>
  <div class="roundtext"><small>${esc(clinicLabel())}</small><h2>${lvF?"On leave today":!pr.total?"No active patients":left?left+" record"+(left===1?"":"s")+" left":"All records complete"}</h2>
  ${next&&!lvF?`<button id="nextB" data-n="${esc(next.id)}">Record next · ${esc(pname(next))} →</button>`:'<button data-open="patients">View patients →</button>'}</div></div>
- <div class="pair"><button data-open="patients">👥 Patients</button><button data-open="reports">📝 Weekly reports${due?`<b>${due}</b>`:""}</button><button type="button" id="cvB"${coverActive()?' class="on"':""}>🤝 Compensating</button></div>${leaveBar()}${coverBar()}
+ <div class="pair"><button data-open="patients">👥 Patients</button><button data-open="reports">📝 Weekly reports${due?`<b>${due}</b>`:""}</button><button type="button" id="cvB"${coverActive()?' class="on"':""}>🤝 Compensating</button></div>${leaveBar()}${coverBar()}${wrapBar()}
  <div class="ch"><h2>Today’s list</h2><span id="sync" class="${ready?"ok":""}"><i></i>${ready?(db?SAVED:"Offline"):"Connecting…"}</span></div>
  <input id="tq" type="search" aria-label="Search patients" placeholder="🔎  Name, case ID or diagnosis" value="${esc(ui.pq)}">
  <div class="filterbar">${["All","Pending","Done"].map((t,i)=>`<button aria-pressed="${(ui.filterDay||0)===i}" data-filter="${i}">${t} ${[pr.total,left,pr.done][i]}</button>`).join("")}</div>
@@ -287,6 +307,7 @@ function vToday(){
   $("addP").addEventListener("click", () => openPatient(null));
   $("cvB").onclick = openCover; bindBars();
   if ($("nextB")) $("nextB").onclick = () => quickLog($("nextB").dataset.n);
+  $("main").querySelectorAll("[data-wrap]").forEach(b => b.onclick = () => { const id = b.dataset.wrap; openSession(id, today()); if (draft && ui.view === "session") { draft._step = MPR.complete(S.patients[id], draft).miss[0]?.[1] ?? 0; drawSessionForm(S.patients[id], sessTitle()); } });
 }
 function vPoints(){
  const now=today(), start=now.slice(0,8)+"01", current=monday(now);
@@ -347,21 +368,21 @@ function vPatient() {
   const recent = sess.filter(s => s.attendance === "Present").slice(0, 12).reverse();
   const palette = ["#ff3b47", "#39d0ff", "#ffd400", "#2fe39a", "#9b7bff", "#ff8a3d"];
   const series = meas.map((m, i) => ({ name: m.n, c: palette[i % 6], v: recent.map(s => norm(m.sc, s.scores?.[m.k])) })).filter(s => s.v.some(v => v !== null)).slice(0, 6);
-  $("main").innerHTML = header(`${avatar(p)} ${esc(pname(p))}`, `${clinicLogo(p.clinic, 26)} ${esc(FIELDS[p.field].name)} · ${esc(p.clinic)}${p.caseId ? " · Case #" + esc(p.caseId) : ""}`, `<button class="btn ghost" id="edP">Edit details</button><button class="btn ghost" id="rpP">${p.coverOnly ? "Compensated report" : "Weekly report"}</button><button class="btn red" id="rcP">Record session</button>`) +
-  `<div class="two"><div>${coverNote(p)}
+  $("main").innerHTML = header(`${avatar(p)} ${esc(pname(p))}`, `${clinicLogo(p.clinic, 26)} ${esc(FIELDS[p.field].name)} · ${esc(p.clinic)}${p.caseId ? " · Case #" + esc(p.caseId) : ""}`, `<button class="btn ghost" id="edP">Edit details</button><button class="btn ghost" id="rpP">${p.coverOnly ? "Compensated report" : "Weekly report"}</button><button class="btn red" id="rcP">Record session</button><button class="btn ghost" id="clP">${p.closed ? "Reopen case" : "Close case"}</button>`) +
+  `<div class="two"><div>${coverNote(p)}${(() => { const r = MPR.retestDue(p, Object.values(S.sessions), today()); return r?.due ? `<div class="quick due"><span>🔁 Re-test due: <b>${esc(r.what)}</b> · ${r.last ? `last done ${r.days} days ago` : `${r.days} days since the start`}. Mark it in the next wrap-up.</span></div>` : ""; })()}${p.closed ? `<div class="card"><div class="ch"><h2>Case closed</h2><span class="pill">${esc(nice(p.closed.at))}</span></div><p style="margin:0">${esc(p.closed.reason)}${p.closed.result ? ` · Result: <b>${esc(p.closed.result)}</b>` : ""}${p.closed.fam ? ` · Family: ${MPR.FACES.find(f => f[0] === Number(p.closed.fam))?.[1] || ""}` : ""}</p>${p.closed.note ? `<p class="note" style="margin:6px 0 0">${esc(p.closed.note)}</p>` : ""}</div>` : ""}
    <div class="card"><div class="ch"><h2>Progress over recent sessions</h2><span class="note">% of each scale</span></div>${series.length ? lineChart(series, recent.map(s => short(s.date)), { label: "Outcome trend" }) + `<div class="row" style="gap:14px;margin-top:6px">${series.map(s => `<span class="note"><b style="color:${s.c}">●</b> ${esc(s.name)}</span>`).join("")}</div>` : '<p class="note">Scores will chart here once sessions are recorded.</p>'}</div>
    <div class="card"><div class="ch"><h2>Weekly average — last 8 weeks</h2></div>${lineChart([{ name: "Average score", c: "#39d0ff", v: tr.map(w => w.v) }, ...(FIELDS[p.field].pain ? [{ name: "Pain ×10", c: "#ff3b47", dash: 1, v: tr.map(w => w.pain === null ? null : w.pain * 10) }] : [])], tr.map(w => short(w.mon)), { label: "Weekly trend", h: 160 })}<p class="note">Blue: average outcome score${FIELDS[p.field].pain ? " · red dashed: average pain (0–10 shown ×10)" : ""}</p></div>
    ${assessCard(p)}
-   <div class="card"><div class="ch"><h2>Session history</h2><span class="note">${sess.length} records</span></div><div class="scroll"><table><thead><tr><th>Date</th><th>Attendance</th><th>Progress</th><th>Exercises</th><th>Notes</th><th>By</th></tr></thead><tbody>${sess.slice(0, ui.allHist ? 200 : 12).map(s => `<tr data-d="${esc(s.date)}" style="cursor:pointer"><td style="white-space:nowrap">${esc(short(s.date))}</td><td>${esc(s.attendance)}</td><td>${esc(s.status || "—")}</td><td>${(s.exercises || []).length}</td><td style="max-width:280px">${esc((s.remarks || "").slice(0, 90))}</td><td>${esc(s.therapist || "")}</td></tr>`).join("") || '<tr><td colspan="6" class="note">No sessions yet.</td></tr>'}</tbody></table></div>${sess.length > 12 && !ui.allHist ? `<button class="btn ghost sm" id="allH" style="margin-top:10px">Show all ${sess.length}</button>` : ""}</div>
+   <div class="card"><div class="ch"><h2>Session history</h2><span class="note">${sess.length} records</span></div><div class="scroll" tabindex="0"><table><thead><tr><th>Date</th><th>Attendance</th><th>Progress</th><th>Exercises</th><th>Notes</th><th>By</th></tr></thead><tbody>${sess.slice(0, ui.allHist ? 200 : 12).map(s => `<tr data-d="${esc(s.date)}" style="cursor:pointer"><td style="white-space:nowrap">${esc(short(s.date))}</td><td>${esc(s.attendance)}</td><td>${esc(s.status || "—")}</td><td>${(s.exercises || []).length}</td><td style="max-width:280px">${esc((s.remarks || "").slice(0, 90))}</td><td>${esc(s.therapist || "")}</td></tr>`).join("") || '<tr><td colspan="6" class="note">No sessions yet.</td></tr>'}</tbody></table></div>${sess.length > 12 && !ui.allHist ? `<button class="btn ghost sm" id="allH" style="margin-top:10px">Show all ${sess.length}</button>` : ""}</div>
   </div><div>
-   <div class="card"><h3 style="margin-bottom:8px">Details</h3><div class="note" style="display:grid;gap:4px"><span>Age: <b>${esc(p.age || "—")}</b> ${p.sex ? "· " + esc(p.sex) : ""}</span><span>Diagnosis: <b>${esc(p.diagnosis || "—")}</b></span><span>Therapist: <b>${esc(p.therapist || "—")}</b></span><span>Started: <b>${esc(nice(p.startDate) || "—")}</b></span>${p.injuryDate ? `<span>Injury / surgery: <b>${esc(nice(p.injuryDate))}</b></span>` : ""}<span>Plan: <b>${esc(p.plan || "—")}</b> sessions / week</span></div>
+   <div class="card"><h3 style="margin-bottom:8px">Details</h3><div class="note" style="display:grid;gap:4px"><span>Age: <b>${esc(p.age || "—")}</b> ${p.sex ? "· " + esc(p.sex) : ""}</span><span>Condition: <b>${esc([p.dxk, p.diagnosis].filter(Boolean).join(" · ") || "—")}</b></span><span>Wrap-up: <b>${MPR.prof(p).icon} ${esc(MPR.prof(p).name)}</b>${p.goalType ? ` · ${esc(MPR.GOALT.find(g => g[0] === p.goalType)?.[1] || "")}` : ""}</span>${p.sev || p.stage || p.side ? `<span>${esc([p.side, p.stage, p.sev && MPR.prof(p).sev ? MPR.prof(p).sev[0] + " " + p.sev : ""].filter(Boolean).join(" · "))}</span>` : ""}<span>Therapist: <b>${esc(p.therapist || "—")}</b></span><span>Started: <b>${esc(nice(p.startDate) || "—")}</b></span>${p.injuryDate ? `<span>Injury / surgery: <b>${esc(nice(p.injuryDate))}</b></span>` : ""}<span>Plan: <b>${esc(p.plan || "—")}</b> sessions / week</span></div>
    ${[1, 2, 3].filter(i => p["goal" + i]).map(i => { const g = st.goals.find(x => x.k === "g" + i); return `<div style="margin-top:10px"><div class="row" style="justify-content:space-between"><span style="font-size:13.5px"><b>Goal ${i}:</b> ${esc(p["goal" + i])}</span><span class="note">${g?.lastRaw ? esc(scoreLabel("five", g.lastRaw)) : "—"}</span></div><div class="bar" style="margin-top:4px"><i style="width:${g?.last ?? 0}%"></i></div></div>`; }).join("")}</div>
    <div class="card"><div class="ch"><h3>This week</h3>${overallPill(st.overall)}</div><div class="dots">${st.dates.map((d, i) => { const s = st.ss[i]; return `<span class="${s ? (s.attendance === "Present" ? "p" : s.attendance === "Absent" ? "x" : "c") : ""}" title="${esc(DAYS[i])}">${DAYS[i][0]}</span>`; }).join("")}</div><p class="note" style="margin-top:8px">${esc(autoSummary(p, st))}</p></div>
    ${chatCard(p)}
    ${guideCard(p, t, st)}
   </div></div>`;
   if ($("chatGo")) { $("chatGo").onclick = () => chatAsk(p); $("chatQ").onkeydown = e => { if (e.key === "Enter") chatAsk(p); }; }
-  $("edP").onclick = () => openPatient(p); $("rcP").onclick = () => openSession(p.id, today()); $("rpP").onclick = () => p.coverOnly ? go("reports", { week: mon }) : openReport(p.id, mon);
+  $("edP").onclick = () => openPatient(p); $("rcP").onclick = () => openSession(p.id, today()); $("clP").onclick = () => p.closed ? reopenCase(p) : openClose(p); $("rpP").onclick = () => p.coverOnly ? go("reports", { week: mon }) : openReport(p.id, mon);
   if ($("mvP")) $("mvP").onclick = () => moveToMine(p);
   if ($("allH")) $("allH").onclick = () => { ui.allHist = true; vPatient(); };
   document.querySelector("tbody")?.addEventListener("click", e => { const tr = e.target.closest("tr[data-d]"); if (tr) openSession(p.id, tr.dataset.d); });
@@ -370,7 +391,7 @@ function vPatient() {
 function assessCard(p) {
   const all = window.MP.assessFor(p.id); if (!all.length) return `<div class="card"><div class="ch"><h2>Assessments</h2></div><p class="note" style="margin:0">Score a test in the Toolkit and tap “Save to patient” — results build a history here and go into the weekly PDF.</p></div>`;
   const by = {}; all.forEach(a => (by[a.tool] ||= []).push(a));
-  return `<div class="card"><div class="ch"><h2>Assessments</h2><span class="note">${all.length} saved</span></div><div class="scroll"><table><thead><tr><th>Test</th><th>First</th><th>Latest</th><th>Change</th><th>Times</th></tr></thead><tbody>${Object.values(by).map(xs => { const f = xs[0], l = xs[xs.length - 1], d = f.value !== null && l.value !== null && xs.length > 1 ? l.value - f.value : null; return `<tr title="${esc(l.summary)}"><td><b>${esc(l.title)}</b><br><small class="note">${esc(short(l.date))} · ${esc(l.by || "")}</small></td><td>${esc(f.big)}</td><td>${esc(l.big)}</td><td>${d === null ? "—" : (d > 0 ? "+" : "") + Math.round(d * 10) / 10}</td><td>${xs.length}</td></tr>`; }).join("")}</tbody></table></div><p class="note" style="margin:6px 0 0">Check whether a higher score is better or worse for each test before reading the change.</p></div>`;
+  return `<div class="card"><div class="ch"><h2>Assessments</h2><span class="note">${all.length} saved</span></div><div class="scroll" tabindex="0"><table><thead><tr><th>Test</th><th>First</th><th>Latest</th><th>Change</th><th>Times</th></tr></thead><tbody>${Object.values(by).map(xs => { const f = xs[0], l = xs[xs.length - 1], d = f.value !== null && l.value !== null && xs.length > 1 ? l.value - f.value : null; return `<tr title="${esc(l.summary)}"><td><b>${esc(l.title)}</b><br><small class="note">${esc(short(l.date))} · ${esc(l.by || "")}</small></td><td>${esc(f.big)}</td><td>${esc(l.big)}</td><td>${d === null ? "—" : (d > 0 ? "+" : "") + Math.round(d * 10) / 10}</td><td>${xs.length}</td></tr>`; }).join("")}</tbody></table></div><p class="note" style="margin:6px 0 0">Check whether a higher score is better or worse for each test before reading the change.</p></div>`;
 }
 function guideCard(p, t, st) {
   const fp = focusPoints(p, st);
@@ -381,13 +402,28 @@ function bindGuide() { document.querySelectorAll("[data-topic]").forEach(b => b.
 
 /* patient dialog */
 let editing = null;
-const PF = { pName: "name", pCase: "caseId", pAge: "age", pDob: "dob", pSex: "sex", pField: "field", pClinic: "clinic", pTher: "therapist", pStart: "startDate", pInj: "injuryDate", pDx: "diagnosis", pG1: "goal1", pG2: "goal2", pG3: "goal3", pPlan: "plan", pTopic: "topic", pConsent: "consent" };
+const PF = { pName: "name", pCase: "caseId", pAge: "age", pDob: "dob", pSex: "sex", pField: "field", pClinic: "clinic", pTher: "therapist", pStart: "startDate", pInj: "injuryDate", pDx: "diagnosis", pG1: "goal1", pG2: "goal2", pG3: "goal3", pPlan: "plan", pTopic: "topic", pConsent: "consent", pDxK: "dxk", pSide: "side", pStage: "stage", pSev: "sev", pGoalT: "goalType", pConsBy: "consentBy" };
+/* condition list, stage and severity follow the therapy field and the chosen condition */
+function pfUI(p) {
+  const f = $("pField").value || "ped", list = MPR.dxList(f), cur = p ? (p.dxk || "") : $("pDxK").value;
+  $("pDxK").innerHTML = `<option value="">Choose…</option>` + list.map(([l]) => `<option${l === cur ? " selected" : ""}>${esc(l)}</option>`).join("");
+  const id = list.find(x => x[0] === $("pDxK").value)?.[1] || MPR.profileOf({ field: f, diagnosis: $("pDx").value }), P = MPR.PROFILES[id];
+  const st = P.stage || (id === "icu" || id === "coma" ? null : ["Stage", MPR.STAGE]), sv = P.sev;
+  const cs = p ? p.stage || "" : $("pStage").value, cv = p ? p.sev || "" : $("pSev").value;
+  $("pStage").closest(".f").hidden = !st;
+  if (st) { $("pStageL").textContent = st[0]; $("pStage").innerHTML = `<option value="">—</option>` + st[1].map(o => `<option${o === cs ? " selected" : ""}>${esc(o)}</option>`).join(""); } else $("pStage").innerHTML = "";
+  $("pSevL").textContent = sv[0]; $("pSev").innerHTML = `<option value="">—</option>` + sv[1].map(o => `<option${o === cv ? " selected" : ""}>${esc(o)}</option>`).join("");
+  $("pProf").innerHTML = `${P.icon} Wrap-up cards for <b>${esc(P.name)}</b>`;
+  return id;
+}
 let pcover = null;
 function openPatient(p, o = {}) {
   editing = p?.id || null; pcover = !p && o.cover ? o.cover : null;
   $("pDlgT").textContent = p ? "Edit patient" : pcover ? "Add patient · compensating for " + pcover.for : "New patient";
   for (const [i, k] of Object.entries(PF)) if (i !== "pConsent") $(i).value = p?.[k] ?? "";
-  if (!p) { $("pClinic").value = (selClinics() || myClinics())[0] || CLINICS[0]; $("pTher").value = me(); $("pStart").value = today(); $("pField").value = "ped"; $("pPlan").value = "6"; }
+  if (!p) { $("pClinic").value = (selClinics() || myClinics())[0] || CLINICS[0]; $("pTher").value = me(); $("pStart").value = today(); $("pField").value = "ped"; $("pPlan").value = "6"; $("pGoalT").value = "restore"; }
+  else if (!p.goalType) $("pGoalT").value = "restore";
+  pfUI(p || {});
   if (pcover) { $("pTher").value = pcover.for; if (pcover.clinic) $("pClinic").value = pcover.clinic; }
   $("pTopicQ").value = p?.topic ? (LIB.find(x => x.id === p.topic)?.t || "") : "";
   $("pConsent").checked = !!p?.consent;
@@ -400,6 +436,8 @@ $("pTopicQ").addEventListener("input", e => {
   $("pTopicDrop").innerHTML = r.map(t => `<button type="button" data-id="${esc(t.id)}">${esc(t.t)}<br><small>${esc(t.s)}</small></button>`).join("") || (q.length > 1 ? '<div class="note" style="padding:10px">No match</div>' : "");
   $("pTopicDrop").hidden = q.length < 2;
 });
+$("pField").addEventListener("change", () => pfUI(null));
+$("pDxK").addEventListener("change", () => { pfUI(null); if ($("pTopic").value) return; const t = topicFor({ diagnosis: $("pDxK").value + " " + $("pDx").value, field: $("pField").value }); if (t) { $("pTopic").value = t.id; $("pTopicQ").value = t.t; } });
 $("pDx").addEventListener("change", () => { if ($("pTopic").value) return; const t = topicFor({ diagnosis: $("pDx").value, field: $("pField").value }); if (t) { $("pTopic").value = t.id; $("pTopicQ").value = t.t; } });
 $("pTopicDrop").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; $("pTopic").value = b.dataset.id; $("pTopicQ").value = LIB.find(x => x.id === b.dataset.id)?.t || ""; $("pTopicDrop").hidden = true; });
 $("pForm").addEventListener("submit", async e => {
@@ -407,7 +445,8 @@ $("pForm").addEventListener("submit", async e => {
   if (!db) return toast("Sign in to claude.ai to save records");
   const p = { ...(editing ? S.patients[editing] : {}), id: editing || uid() };
   for (const [i, k] of Object.entries(PF)) if (i !== "pConsent") p[k] = $(i).value.trim();
-  p.active = $("pActive").checked; p.consent = $("pConsent").checked;
+  p.active = $("pActive").checked; p.consent = $("pConsent").checked; if (!p.consent) p.consentBy = "";
+  p.pf = MPR.dxList(p.field).find(x => x[0] === p.dxk)?.[1] || MPR.profileOf({ ...p, pf: "" });
   if (!p.name) return $("pName").focus();
   const cov = !editing && pcover;
   if (cov) { p.coverOnly = true; p.covers = [{ for: cov.for, by: me(), from: cov.from, to: cov.to }]; }
@@ -419,6 +458,31 @@ $("pForm").addEventListener("submit", async e => {
   catch (err) { toast("Could not save: " + (err.message || err)); }
 });
 
+/* ---------- closing a case: reason, result and the family's view ---------- */
+function openClose(p) {
+  if (!db) return toast("Sign in to save");
+  const c = { ...(p.closed || {}) }, dl = document.createElement("dialog"); dl.className = "cvdlg"; dl.setAttribute("aria-labelledby", "clT");
+  const draw = () => { dl.innerHTML = `<div class="ch"><h2 id="clT">Close the case · ${esc(pname(p))}</h2></div>${MPR.closeHTML(p, c)}<p class="note" id="clMsg" aria-live="polite" style="color:var(--amb)"></p><div class="row" style="justify-content:flex-end;margin-top:10px"><button type="button" class="btn ghost" id="clX">Cancel</button><button type="button" class="btn red" id="clOk">Close the case</button></div>`; };
+  draw(); document.body.append(dl); dl.showModal(); dl.onclose = () => dl.remove();
+  dl.addEventListener("click", async e => {
+    const b = e.target.closest("[data-cg]");
+    if (b) { c.note = dl.querySelector("#clNote")?.value || ""; const k = b.dataset.cg, v = k === "fam" ? Number(b.dataset.cv) : b.dataset.cv; c[k] = c[k] === v ? "" : v; buzz(8); draw(); dl.querySelector(`[data-cg="${k}"][data-cv="${CSS.escape(String(v))}"]`)?.focus(); return; }
+    if (e.target.id === "clX") return dl.close();
+    if (e.target.id === "clOk") {
+      c.note = dl.querySelector("#clNote").value.trim();
+      if (!c.reason) { dl.querySelector("#clMsg").textContent = "Choose why the case is closing."; return; }
+      const np = { ...p, active: false, closed: { reason: c.reason, result: c.result || "", fam: c.fam || "", note: c.note, at: today(), by: me() } };
+      try { await db.doc("patients/" + p.id).set(np); S.patients[p.id] = np; dl.close(); toast("Case closed ✅ The final result goes to Dr. Jose with this week's PDF"); window.VIBE?.confetti(80); buzz([20, 30, 20]); render(); }
+      catch (err) { toast("Could not save: " + (err.message || err)); }
+    }
+  });
+}
+async function reopenCase(p) {
+  if (!db || !confirm(`Reopen the case for ${pname(p)}?`)) return;
+  const np = { ...p, active: true }; delete np.closed;
+  try { await db.doc("patients/" + p.id).set(np); S.patients[p.id] = np; toast("Case reopened"); render(); } catch (err) { toast("Could not save: " + (err.message || err)); }
+}
+
 /* ---------- SESSION ---------- */
 const blankEx = () => ({ name: "", sets: "", reps: "", hold: "", freq: "", remarks: "" });
 function openSession(pid, date) {
@@ -426,8 +490,9 @@ function openSession(pid, date) {
   if (!ID && db) { toast("Set up your account first 🔒"); return openSetup(); }
   if (!canSee(p)) return toast("This patient belongs to another clinic");
   const s = S.sessions[sessKey(pid, date)];
-  draft = s ? JSON.parse(JSON.stringify(s)) : { patientId: pid, date, field: p.field, clinic: p.clinic, therapist: me() || p.therapist || "", attendance: "Present", duration: "", acts: {}, actNotes: "", scores: {}, pain: "", status: "", exercises: [], remarks: "" };
-  draft._saved = !!s; draft.exercises ||= []; draft.scores ||= {}; draft.acts ||= {};
+  draft = s ? JSON.parse(JSON.stringify(s)) : { patientId: pid, date, field: p.field, clinic: p.clinic, therapist: me() || p.therapist || "", attendance: "Present", duration: "", acts: {}, actNotes: "", scores: {}, pain: "", status: "", exercises: [], remarks: "", w: MPR.carry(prevSession(pid, date)?.w) };
+  draft._saved = !!s; draft.exercises ||= []; draft.scores ||= {}; draft.acts ||= {}; draft.w = MPR.fill(draft.w); draft._step = 0;
+  draft._re = MPR.retestDue(p, Object.values(S.sessions), date);
   go("session", { pid, date });
 }
 function prevSession(pid, date) { return Object.values(S.sessions).filter(s => s.patientId === pid && s.date < date && s.attendance === "Present").sort((a, b) => b.date.localeCompare(a.date))[0]; }
@@ -442,37 +507,74 @@ function vSession() {
   </div></div>`;
   $("back").onclick = () => history.length > 1 && ui.prev ? go(ui.prev) : go("today");
   drawSessionForm(p, dname); bindGuide();
+  /* swipe left or right to move between the wrap-up cards */
+  const sf = $("sForm"); let tx = null, ty = 0;
+  sf.addEventListener("touchstart", e => { tx = e.target.closest("input,textarea,select,.hmap,.seg") ? null : e.touches[0].clientX; ty = e.touches[0].clientY; }, { passive: true });
+  sf.addEventListener("touchend", e => {
+    if (tx === null || !draft || draft.attendance !== "Present") return;
+    const dx = e.changedTouches[0].clientX - tx, dy = e.changedTouches[0].clientY - ty; tx = null;
+    if (Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(dy) * 1.6) return;
+    const n = Math.max(0, Math.min(3, (draft._step || 0) + (dx < 0 ? 1 : -1)));
+    if (n !== (draft._step || 0)) { draft._step = n; buzz(8); drawSessionForm(S.patients[draft.patientId], sessTitle()); }
+  }, { passive: true });
 }
+/* body-map parts and other drawn buttons work from the keyboard too */
+document.addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === " ") && e.target.matches?.('[role="button"][data-wg]')) { e.preventDefault(); e.target.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 })); } });
 function seg(group, sc, val) {
   return `<div class="seg" data-g="${esc(group)}">${SC[sc].o.map(([v, l]) => `<button type="button" data-v="${esc(v)}" aria-pressed="${has(val) && String(val) === String(v)}" title="${esc(l)}">${esc(v)}</button>`).join("")}</div>`;
 }
 function drawSessionForm(p, dname) {
-  const F = FIELDS[p.field], d = draft, meas = measuresFor(p);
-  $("sForm").innerHTML = `
-  <div class="ch"><div><h2>${esc(dname || "")}</h2><span class="note">${d._saved ? "Saved record — you are editing it" : "New session record"} · recorded by ${esc(me() || d.therapist || "—")}</span></div><input type="date" id="sDate" value="${esc(d.date)}" style="max-width:180px"></div>
-  ${!d._saved && prevSession(p.id, d.date) && !Object.keys(d.acts || {}).length && !(d.exercises || []).length ? `<div class="quick"><span>⚡ Same plan as last time (${esc(short(prevSession(p.id, d.date).date))})?</span><button type="button" class="btn sm red" id="cpLast">Copy last session</button></div>` : ""}
+  const F = FIELDS[p.field], d = draft, meas = measuresFor(p), P = MPR.prof(p), pv = prevSession(p.id, d.date);
+  d.w = MPR.fill(d.w); const step = Math.max(0, Math.min(3, d._step || 0)), c = MPR.complete(p, d);
+  const top = `
+  <div class="ch"><div><h2>${esc(dname || "")}</h2><span class="note">${d._saved ? "Saved record — you are editing it" : "After-therapy wrap-up"} · recorded by ${esc(me() || d.therapist || "—")}</span></div><input type="date" id="sDate" value="${esc(d.date)}" style="max-width:180px" aria-label="Session date"></div>
+  ${!d._saved && pv && !Object.keys(d.acts || {}).length && !(d.exercises || []).length ? `<div class="quick"><span>⚡ Same plan as last time (${esc(short(pv.date))})?</span><button type="button" class="btn sm red" id="cpLast">Copy last session</button></div>` : ""}
   ${coverFor(p, d.date) ? `<div class="quick cvq"><span>🤝 Compensating for <b>${esc(coverFor(p, d.date))}</b> · this session goes into your compensated report</span></div>` : ""}
-  <div class="sec">Attendance</div>
-  <div class="row"><div class="chips" data-g="att">${ATT.map(a => `<button type="button" class="chip y" data-v="${a}" aria-pressed="${d.attendance === a}">${a}</button>`).join("")}</div><div class="f" style="width:150px"><label for="sDur">Minutes</label><input id="sDur" inputmode="numeric" value="${esc(d.duration)}" placeholder="45"></div></div>
-  ${d.attendance !== "Present" ? `<div class="f" style="margin-top:14px"><label for="sRem">Reason / remarks</label><textarea id="sRem">${esc(d.remarks)}</textarea></div>` : `
-  <div class="sec">Treatment protocol <span class="note">tap everything done today</span></div>
-  <div class="chips" data-g="acts">${F.acts.map(a => `<button type="button" class="chip act" data-a="${esc(a)}" aria-pressed="${!!d.acts[a]}">${esc(a)}</button>`).join("")}</div>
-  <div class="f" style="margin-top:10px"><label for="sActN">Other techniques / protocol notes</label><input id="sActN" value="${esc(d.actNotes)}"></div>
-  ${meas.length ? `<div class="sec">Outcome measures <span class="note">today's score</span></div>${meas.map(m => `<div class="meas"><div><b style="font-size:14px">${esc(m.n)}</b>${m.goal ? `<small>${esc(m.goal)}</small>` : ""}<small>${esc(SC[m.sc].name)}${has(d.scores[m.k]) ? " · <b>" + esc(scoreLabel(m.sc, d.scores[m.k])) + "</b>" : ""}</small></div>${seg("score:" + m.k, m.sc, d.scores[m.k])}</div>`).join("")}` : ""}
-  <div class="sec">Exercises &amp; activities <span class="note">${EX.length} in library</span></div>
-  <div class="row" style="align-items:flex-start"><div class="picker" style="flex:1 1 280px"><input id="exQ" placeholder="Search exercises — e.g. bridging, sit to stand, swing" autocomplete="off"><div class="drop" id="exDrop" hidden></div></div>${prevSession(p.id, d.date)?.exercises?.length ? '<button type="button" class="btn ghost" id="exPrev">Repeat last session\'s</button>' : ""}<button type="button" class="btn ghost" id="exAdd">+ Custom</button>${aiBtn("aiEx", "Suggest exercises")}</div><div id="aiExBox"></div>
-  <div class="scroll" style="margin-top:10px"><table class="ex"><thead><tr><th style="min-width:190px">Exercise / activity</th><th>Sets</th><th>Reps</th><th>Hold s</th><th>Frequency</th><th style="min-width:170px">Remarks / progression</th><th></th></tr></thead><tbody>${d.exercises.length ? d.exercises.map((x, i) => `<tr>${["name", "sets", "reps", "hold", "freq", "remarks"].map(k => `<td><input data-ex="${i}" data-k="${k}" value="${esc(x[k])}" aria-label="${k}"${["sets", "reps", "hold"].includes(k) ? ' inputmode="numeric" style="width:62px"' : k === "freq" ? ' style="width:104px"' : ""}></td>`).join("")}<td><button type="button" class="btn ghost sm" data-rm="${i}" aria-label="Remove">×</button></td></tr>`).join("") : '<tr><td colspan="7" class="note">No exercises added yet.</td></tr>'}</tbody></table></div>
-  ${F.pain ? `<div class="sec">Pain (0–10)</div>${seg("pain", "pain0", d.pain)}` : ""}
-  <div class="sec">Response today</div>
-  <div class="chips" data-g="status">${STATUS.map(x => `<button type="button" class="chip y" data-v="${x}" aria-pressed="${d.status === x}">${x}</button>`).join("")}</div>
-  <div class="row" style="margin-top:14px;justify-content:space-between"><label for="sRem" class="lbl" style="margin:0">Therapist notes</label><div class="row">${micBtn("sRem")}${aiBtn("aiNote", "Write note with Claude")}</div></div><div class="f" style="margin-top:6px"><textarea id="sRem" placeholder="Response to treatment, changes made, parent / patient feedback…">${esc(d.remarks)}</textarea></div>`}
-  <div class="savebar"><span class="note">${db ? (d._saved ? "Editing a saved record" : "Scores are never copied — rate them fresh") : "Sign in to claude.ai to save."}</span><div class="row"><button class="btn" id="sSave"${db ? "" : " disabled"}>${d._saved ? "Update" : "Save"}</button><button class="btn red" id="sNext"${db ? "" : " disabled"}>Save & next patient →</button></div></div>`;
+  <div class="row wtop"><span class="pill">${P.icon} ${esc(P.name)}</span><div class="chips" data-g="att">${ATT.map(a => `<button type="button" class="chip y" data-v="${a}" aria-pressed="${d.attendance === a}">${a}</button>`).join("")}</div><div class="f" style="width:130px"><label for="sDur">Minutes</label><input id="sDur" inputmode="numeric" value="${esc(d.duration)}" placeholder="45"></div></div>`;
+  const save = `<div class="savebar"><span class="note">${db ? (d.attendance !== "Present" ? "Saved with the reason only" : c.ok ? "✅ Complete record · full points" : `${c.n} of ${c.of} done · still to tap: ${esc(c.miss.map(m => m[0].toLowerCase()).join(", "))}`) : "Sign in to claude.ai to save."}</span><div class="row"><button class="btn" id="sSave"${db ? "" : " disabled"}>${d._saved ? "Update" : "Save"}</button><button class="btn red" id="sNext"${db ? "" : " disabled"}>Save & next patient →</button></div></div>`;
+  if (d.attendance !== "Present") { $("sForm").innerHTML = top + `<div class="f" style="margin-top:14px"><label for="sRem">Reason / remarks</label><textarea id="sRem">${esc(d.remarks)}</textarea></div>` + save; return snap(); }
+  const exH = (x, i) => `<div class="exl">
+    <div class="exh"><input class="exn" data-ex="${i}" data-k="name" value="${esc(x.name)}" placeholder="Exercise or activity" aria-label="Exercise ${i + 1} name"><button type="button" class="btn ghost sm" data-rm="${i}" aria-label="Remove ${esc(x.name || "this exercise")}">×</button></div>
+    <div class="exa"><label><span>Sets</span><input data-ex="${i}" data-k="sets" value="${esc(x.sets)}" inputmode="numeric"></label><label><span>Reps</span><input data-ex="${i}" data-k="reps" value="${esc(x.reps)}" inputmode="numeric"></label><label><span>Hold s</span><input data-ex="${i}" data-k="hold" value="${esc(x.hold)}" inputmode="numeric"></label><label class="exlv"><span>Level</span><input data-ex="${i}" data-k="lvl" value="${esc(x.lvl || "")}" list="lvlList" placeholder="support, aid or load"></label></div>
+    <div class="exb"><span class="note">How it went</span><div class="seg">${MPR.HOW.map(h => `<button type="button" data-exh="${i}" data-v="${esc(h)}" aria-pressed="${x.how === h}">${esc(h)}</button>`).join("")}</div><span class="note">vs last time</span><div class="seg">${MPR.VS.map(([v, l]) => `<button type="button" data-exv="${i}" data-v="${v}" aria-pressed="${x.vs === v}">${l}</button>`).join("")}</div></div>
+    <label class="exrm"><span class="sr">Note for ${esc(x.name || "this exercise")}</span><input data-ex="${i}" data-k="remarks" value="${esc(x.remarks)}" placeholder="Note or progression (optional)"></label></div>`;
+  const own = {
+    acts: () => `<div class="sec">Treatment given <span class="note">tap everything done today</span></div>
+      <div class="chips" data-g="acts">${F.acts.map(a => `<button type="button" class="chip act" data-a="${esc(a)}" aria-pressed="${!!d.acts[a]}">${esc(a)}</button>`).join("")}</div>
+      <div class="f" style="margin-top:10px"><label for="sActN">Other techniques / protocol notes</label><input id="sActN" value="${esc(d.actNotes)}"></div>`,
+    exercises: () => `<div class="sec">Exercises <span class="note">one line each · ${EX.length} in the library</span></div>
+      <div class="row" style="align-items:flex-start"><div class="picker" style="flex:1 1 260px"><input id="exQ" placeholder="Search exercises — e.g. bridging, sit to stand, swing" autocomplete="off" aria-label="Search the exercise library"><div class="drop" id="exDrop" hidden></div></div>${pv?.exercises?.length ? '<button type="button" class="btn ghost" id="exPrev">Repeat last session\'s</button>' : ""}<button type="button" class="btn ghost" id="exAdd">+ Custom</button>${aiBtn("aiEx", "Suggest exercises")}</div><div id="aiExBox"></div>
+      <datalist id="lvlList">${(P.lvl || []).map(l => `<option value="${esc(l)}">`).join("")}</datalist>
+      <div class="exls">${d.exercises.length ? d.exercises.map(exH).join("") : '<p class="note">No exercises added yet.</p>'}</div>`,
+    measures: () => meas.length ? `<div class="sec">Outcome measures <span class="note">today's score</span></div>${meas.map(m => `<div class="meas"><div><b style="font-size:14px">${esc(m.n)}</b>${m.goal ? `<small>${esc(m.goal)}</small>` : ""}<small>${esc(SC[m.sc].name)}${has(d.scores[m.k]) ? " · <b>" + esc(scoreLabel(m.sc, d.scores[m.k])) + "</b>" : ""}</small></div>${seg("score:" + m.k, m.sc, d.scores[m.k])}</div>`).join("")}` : "",
+    status: () => `<div class="sec">Response today <span class="note">compared with the start of the session</span></div><div class="chips" data-g="status">${STATUS.map(x => `<button type="button" class="chip y" data-v="${x}" aria-pressed="${d.status === x}">${x}</button>`).join("")}</div>`,
+    pain: () => F.pain || P.pain ? `<div class="sec">Pain at the end (0–10)</div>${seg("pain", "pain0", d.pain)}` : "",
+    notes: () => `<div class="row" style="margin-top:18px;justify-content:space-between"><label for="sRem" class="lbl" style="margin:0">Therapist notes <span class="note">optional</span></label><div class="row">${micBtn("sRem")}${aiBtn("aiNote", "Write note with Claude")}</div></div><div class="f" style="margin-top:6px"><textarea id="sRem" placeholder="Anything the taps don't say: response to treatment, changes made, family feedback…">${esc(d.remarks)}</textarea></div>`
+  };
+  const body = MPR.CARDS[step][1].map(n => own[n] ? own[n]() : MPR.part(n, p, d, pv)).join("");
+  const SHORT = ["What was done", "Performance", "How it went", "Firsts & home"];
+  const steps = MPR.CARDS.map(([t], i) => { const ok = MPR.stepDone(p, d, i); return `<button type="button" class="wstep${i === step ? " on" : ""}${ok ? " done" : ""}" data-step="${i}" aria-current="${i === step ? "step" : "false"}" aria-label="Card ${i + 1} of 4: ${esc(t)}${ok ? ", done" : ""}"><b>${ok && i !== step ? "✓" : i + 1}</b><span>${esc(SHORT[i])}</span></button>`; }).join("");
+  const nav = `<div class="wnav">${step ? `<button type="button" class="btn ghost" data-step="${step - 1}">← Back</button>` : "<span></span>"}${step < 3 ? `<button type="button" class="btn" data-step="${step + 1}">Next: ${esc(MPR.CARDS[step + 1][0])} →</button>` : c.ok ? '<span class="wok">✅ Record complete</span>' : `<span class="note">Still to tap: ${c.miss.map(m => `<button type="button" class="linkb" data-step="${m[1]}">${esc(m[0].toLowerCase())}</button>`).join(", ")}</span>`}</div>`;
+  $("sForm").innerHTML = top + `<div class="wsteps" role="group" aria-label="Wrap-up cards">${steps}</div><div class="wbar" role="progressbar" aria-label="Record complete" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${c.pct}"><i style="width:${c.pct}%"></i></div>
+    <div class="wcard" id="wCard"><h3 class="wct" tabindex="-1">${step + 1} · ${esc(MPR.CARDS[step][0])}</h3>${body}${nav}</div>` + save;
   snap();
 }
 SC.pain0 = { name: "Pain", min: 0, max: 10, o: Array.from({ length: 11 }, (_, i) => [i, String(i)]) };
 document.addEventListener("click", e => {
   if (ui.view !== "session" || !draft || !e.target.closest("#sForm")) return;
   const p = S.patients[draft.patientId], t = e.target;
+  const wb = t.closest("[data-wg]");
+  if (wb && !wb.disabled) {
+    const key = [wb.dataset.wg, wb.dataset.wv], kb = e.detail === 0, r = MPR.tap(draft, key[0], key[1]);
+    buzz(r.first ? [20, 40, 20] : 10); if (r.first) window.VIBE?.confetti(90);
+    drawSessionForm(p, sessTitle());
+    if (kb || key[0] === "other") { const el = document.querySelector(`#sForm [data-wg="${CSS.escape(key[0])}"][data-wv="${CSS.escape(key[1])}"]`); el?.focus({ preventScroll: true }); if (key[0] === "other") document.querySelector(`#sForm [data-wi="oth:${CSS.escape(key[1])}"]`)?.focus(); }
+    return;
+  }
+  const stp = t.closest("[data-step]");
+  if (stp) { draft._step = Math.max(0, Math.min(3, Number(stp.dataset.step))); buzz(8); drawSessionForm(p, sessTitle()); $("sForm").scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); document.querySelector("#wCard .wct")?.focus?.(); return; }
+  const eh = t.closest("[data-exh],[data-exv]");
+  if (eh) { const i = +(eh.dataset.exh ?? eh.dataset.exv), k = eh.dataset.exh !== undefined ? "how" : "vs", x = draft.exercises[i]; if (x) x[k] = x[k] === eh.dataset.v ? "" : eh.dataset.v; buzz(8); drawSessionForm(p, sessTitle()); if (e.detail === 0) document.querySelector(`#sForm [data-ex${k === "how" ? "h" : "v"}="${i}"][data-v="${CSS.escape(eh.dataset.v)}"]`)?.focus(); return; }
   const sb = t.closest(".seg button"), ch = t.closest(".chip");
   if (sb) {
     const g = sb.parentElement.dataset.g, v = sb.dataset.v;
@@ -487,7 +589,7 @@ document.addEventListener("click", e => {
     if (g === "status") { draft.status = draft.status === ch.dataset.v ? "" : ch.dataset.v; return drawSessionForm(p, sessTitle()); }
   }
   if (t.id === "exAdd") { draft.exercises.push(blankEx()); drawSessionForm(p, sessTitle()); document.querySelector(`[data-ex="${draft.exercises.length - 1}"][data-k=name]`)?.focus(); return; }
-  if (t.id === "exPrev") { const pv = prevSession(p.id, draft.date); const names = new Set(draft.exercises.map(x => x.name)); pv.exercises.forEach(x => { if (!names.has(x.name)) draft.exercises.push({ ...x, remarks: "" }); }); return drawSessionForm(p, sessTitle()); }
+  if (t.id === "exPrev") { const pv = prevSession(p.id, draft.date); const names = new Set(draft.exercises.map(x => x.name)); pv.exercises.forEach(x => { if (!names.has(x.name)) draft.exercises.push({ ...x, remarks: "", how: "", vs: "" }); }); return drawSessionForm(p, sessTitle()); }
   if (t.dataset.rm !== undefined) { draft.exercises.splice(+t.dataset.rm, 1); return drawSessionForm(p, sessTitle()); }
   const pick = t.closest("#exDrop button");
   if (pick) { const x = EX[+pick.dataset.i]; draft.exercises.push({ name: x.n, sets: x.s, reps: x.r, hold: x.h === "0" ? "" : x.h, freq: x.q, remarks: x.cue || "" }); toast("Added: " + x.n); return drawSessionForm(p, sessTitle()); }
@@ -504,6 +606,7 @@ document.addEventListener("input", e => {
   if (ui.view === "session" && draft && t.closest("#sForm")) {
     if (t.id === "sDur") draft.duration = t.value; if (t.id === "sRem") draft.remarks = t.value; if (t.id === "sActN") draft.actNotes = t.value;
     if (t.dataset.ex !== undefined) draft.exercises[+t.dataset.ex][t.dataset.k] = t.value;
+    if (t.dataset.wi) { const j = t.dataset.wi.indexOf(":"); MPR.input(draft, t.dataset.wi.slice(0, j), t.dataset.wi.slice(j + 1), t.value); if (t.dataset.wi.startsWith("reps:")) t.closest(".wrow")?.querySelectorAll(".seg button").forEach(b => b.setAttribute("aria-pressed", "false")); }
     if (t.id === "exQ") exSearch(t.value, FIELDS[S.patients[draft.patientId].field].c, "exDrop");
     snap();
   }
@@ -520,15 +623,17 @@ function exSearch(q, fc, dropId) {
 document.addEventListener("click", e => { if (!e.target.closest(".picker")) document.querySelectorAll(".drop").forEach(d => d.hidden = true); }, true);
 async function saveSession(next) {
   if (!db || !draft) return;
-  const d = JSON.parse(JSON.stringify(draft)); delete d._saved;
+  const d = JSON.parse(JSON.stringify(draft)); delete d._saved; delete d._step; delete d._re;
   d.exercises = (d.exercises || []).filter(x => (x.name || "").trim()); d.therapist = me() || d.therapist; d.updatedAt = new Date().toISOString();
+  if (d.attendance === "Present") { d.w = MPR.tidy(d.w); d.pf = MPR.profileOf(S.patients[d.patientId]); d.wv = 1; } else delete d.w;
+  const cpl = MPR.complete(S.patients[d.patientId], d), cnote = d.attendance !== "Present" || cpl.ok ? "" : ` · ${cpl.miss.length} to tap later`;
   const cf = coverFor(S.patients[d.patientId], d.date); if (cf) d.cover = cf;
   try {
     await db.doc("sessions/" + sessKey(d.patientId, d.date)).set(d); audit("edit-session", S.patients[d.patientId]); S.sessions[sessKey(d.patientId, d.date)] = d;
     window.VIBE?.confetti(60); buzz(30); draft = null;
     const n = next && nextUnrecorded(d.patientId);
-    if (n) { toast(`Saved ✅ Next up: ${pname(n)}`); quickLog(n.id); }
-    else { toast(next ? "Saved ✅ That's everyone for today 🎉" : "Session saved ✅ Your score updates as your patients improve"); if (next) window.VIBE?.confetti(160); go("today"); }
+    if (n) { toast(`Saved ✅${cnote} Next up: ${pname(n)}`); quickLog(n.id); }
+    else { toast(next ? `Saved ✅${cnote} That's everyone for today 🎉` : cnote ? `Saved ✅${cnote}. Finish them from Today` : "Complete record saved ✅ Full points for this session"); if (next) window.VIBE?.confetti(160); go("today"); }
   } catch (err) { toast("Could not save: " + (err.message || err)); }
 }
 
@@ -601,14 +706,15 @@ function vReports() {
 }
 function openReport(pid, mon, from) {
   const w = S.weeks[pid + "_" + mon] || {};
-  wdraft = { overall: w.overall || "", functional: w.functional || "", barriers: w.barriers || "", next: w.next || "", comments: w.comments || "", hep: (w.hep || []).map(x => ({ ...x })), adminNote: w.adminNote || "" };
+  wdraft = { overall: w.overall || "", functional: w.functional || "", barriers: w.barriers || "", next: w.next || "", comments: w.comments || "", hep: (w.hep || []).map(x => ({ ...x })), adminNote: w.adminNote || "", gp: { ...(w.gp || {}) }, use: w.use || "", fam: w.fam || "", plan: { ...(w.plan || {}) } };
   go("report", { pid, week: mon, from: from || "reports" });
 }
 function vReport() {
   const p = S.patients[ui.pid]; if (!p || !canSee(p)) return go("reports");
   const mon = ui.week, st = weekStats(p, mon), w = S.weeks[p.id + "_" + mon] || {}, rs = wkStatus(p.id, mon), t = topicFor(p), adminMode = ui.from === "admin";
-  wdraft ||= { overall: "", functional: "", barriers: "", next: "", comments: "", hep: [], adminNote: "" };
-  const tr = weekTrend(p, mon, 6);
+  wdraft ||= { overall: "", functional: "", barriers: "", next: "", comments: "", hep: [], adminNote: "", gp: {}, use: "", fam: "", plan: {} };
+  wdraft.gp ||= {}; wdraft.plan ||= {};
+  const tr = weekTrend(p, mon, 6), P = MPR.prof(p), prevWk = DAYS.map((_, i) => S.sessions[sessKey(p.id, addDays(mon, i - 7))]).filter(Boolean), RW = MPR.week(p, st.rec, prevWk), exw = MPR.exWeek(st.rec);
   $("main").innerHTML = header(`${avatar(p)} ${esc(pname(p))}`, `Weekly report · ${esc(FIELDS[p.field].name)} · ${esc(short(mon))} – ${esc(nice(addDays(mon, 5)))}`, `<button class="btn ghost" id="back">← Back</button>${statusPill(rs)}<button class="btn" id="pdfB">Download PDF</button>`) +
   `<div class="two"><div>
    <div class="card"><div class="ch"><h2>Week at a glance</h2>${overallPill(st.overall)}</div>
@@ -619,14 +725,19 @@ function vReport() {
      <div class="sec">Six-week trend</div>${lineChart([{ name: "Weekly average", c: "#ff3b47", v: tr.map(x => x.v) }], tr.map(x => short(x.mon)), { label: "Six-week trend", h: 150 })}
      ${st.acts.length ? `<div class="sec">Treatment delivered</div>${st.acts.sort((a, b) => b[1] - a[1]).map(([a, n]) => `<div class="row" style="gap:10px;margin:5px 0;font-size:13.5px"><span style="flex:0 0 190px">${esc(a)}</span><div class="bar" style="flex:1"><i style="width:${n / Math.max(1, st.att.length) * 100}%;background:var(--cy)"></i></div><b>${n}</b></div>`).join("")}` : ""}
    </div>
-   <div class="card" id="wForm"><div class="ch"><h2>Therapist's weekly notes</h2>${adminMode ? "" : aiBtn("aiWeek", "Draft with Claude")}</div>
+   <div class="card"><div class="ch"><h2>${P.icon} Rehab this week</h2><span class="note">${esc(P.name)}</span></div>${RW.sessions ? MPR.weekHTML(p, RW) : '<p class="note">No sessions this week yet.</p>'}</div>
+   <div class="card" id="wForm"><div class="ch"><h2>Saturday check-in</h2><span class="note">a few taps · 2 minutes</span></div>
+     ${MPR.weeklyHTML(p, wdraft, adminMode)}
+     <div class="sec">This week's exercises → next week's plan</div>${MPR.planHTML(exw, wdraft, adminMode)}
+     ${adminMode || !exw.length ? "" : '<div class="row" style="margin-top:10px"><button type="button" class="btn ghost" id="planHep">Make the home programme from this plan</button></div>'}
+     <div class="ch" style="margin-top:22px"><h2>Therapist's weekly notes</h2>${adminMode ? "" : aiBtn("aiWeek", "Draft with Claude")}</div>
      <div class="note" style="background:var(--soft);padding:10px 12px;border-radius:10px;margin-bottom:12px"><b>Auto-summary:</b> ${esc(autoSummary(p, st))}</div>
      <div class="grid">${[["overall", "Overall progression"], ["functional", "Functional improvements"], ["barriers", "Barriers"], ["next", "Plan for next week"]].map(([k, l]) => `<div class="f"><div class="row" style="justify-content:space-between"><label for="w_${k}" class="lbl">${l}</label>${adminMode ? "" : micBtn("w_" + k)}</div><textarea id="w_${k}" data-w="${k}"${adminMode ? " readonly" : ""}>${esc(wdraft[k])}</textarea></div>`).join("")}</div>
      <div class="f" style="margin-top:12px"><label for="w_comments">Message for parents / patient</label><textarea id="w_comments" data-w="comments"${adminMode ? " readonly" : ""}>${esc(wdraft.comments)}</textarea></div>
      ${aiOK() && !adminMode ? `<div class="sec">Message for WhatsApp</div><div class="row"><select id="aiLang" style="max-width:200px">${["English", "Kannada", "Telugu", "Hindi", "Tamil", "Urdu", "Malayalam"].map(l => `<option>${l}</option>`).join("")}</select><button type="button" class="btn sm cy" id="aiParent">✨ Write parent / patient message</button></div><div id="aiParentOut" hidden style="margin-top:10px;padding:14px;border-radius:14px;background:rgba(57,208,255,.08);border:1px solid rgba(57,208,255,.3)"><p style="margin:0 0 10px;white-space:pre-wrap"></p><button type="button" class="btn sm" id="aiCopy">Copy for WhatsApp</button></div>` : ""}
      <div class="sec">Home exercise programme</div>
      ${adminMode ? "" : `<div class="row"><div class="picker" style="flex:1 1 260px"><input id="hepQ" placeholder="Add from exercise library…" autocomplete="off"><div class="drop" id="hepDrop" hidden></div></div><button class="btn ghost" id="hepWeek">Add this week's exercises</button><button class="btn ghost" id="hepAdd">+ Custom</button></div>`}
-     <div class="scroll" style="margin-top:10px"><table class="ex"><thead><tr><th style="min-width:180px">Exercise</th><th>Sets</th><th>Reps</th><th>Hold s</th><th>Frequency</th><th style="min-width:170px">Instructions / precautions</th><th></th></tr></thead><tbody>${wdraft.hep.length ? wdraft.hep.map((x, i) => `<tr>${["name", "sets", "reps", "hold", "freq", "instr"].map(k => `<td><input data-h="${i}" data-k="${k}" value="${esc(x[k])}" aria-label="${k}"${["sets", "reps", "hold"].includes(k) ? ' style="width:60px"' : k === "freq" ? ' style="width:100px"' : ""}${adminMode ? " readonly" : ""}></td>`).join("")}<td>${adminMode ? "" : `<button class="btn ghost sm" data-rmh="${i}" aria-label="Remove">×</button>`}</td></tr>`).join("") : '<tr><td colspan="7" class="note">No home exercises yet.</td></tr>'}</tbody></table></div>
+     <div class="scroll" tabindex="0" style="margin-top:10px"><table class="ex"><thead><tr><th style="min-width:180px">Exercise</th><th>Sets</th><th>Reps</th><th>Hold s</th><th>Frequency</th><th style="min-width:170px">Instructions / precautions</th><th></th></tr></thead><tbody>${wdraft.hep.length ? wdraft.hep.map((x, i) => `<tr>${["name", "sets", "reps", "hold", "freq", "instr"].map(k => `<td><input data-h="${i}" data-k="${k}" value="${esc(x[k])}" aria-label="${k}"${["sets", "reps", "hold"].includes(k) ? ' style="width:60px"' : k === "freq" ? ' style="width:100px"' : ""}${adminMode ? " readonly" : ""}></td>`).join("")}<td>${adminMode ? "" : `<button class="btn ghost sm" data-rmh="${i}" aria-label="Remove">×</button>`}</td></tr>`).join("") : '<tr><td colspan="7" class="note">No home exercises yet.</td></tr>'}</tbody></table></div>
      ${adminMode ? "" : `<div class="row" style="margin-top:16px;justify-content:flex-end"><button class="btn ghost" id="wDraft"${db ? "" : " disabled"}>Save draft</button><button class="btn red" id="wSubmit"${db ? "" : " disabled"}>${rs === "submitted" || rs === "reviewed" ? "Update final report" : "Finalise for PDF"}</button></div>`}
    </div>
    ${adminMode || w.adminNote ? `<div class="card" style="border-left:4px solid var(--navy)"><div class="ch"><h2>Admin review</h2>${w.reviewedBy ? `<span class="note">Reviewed by ${esc(w.reviewedBy)} · ${esc(short((w.reviewedAt || "").slice(0, 10)))}</span>` : ""}</div>${adminMode ? `<div class="f"><label for="aNote">Admin comments for the therapist</label><textarea id="aNote">${esc(wdraft.adminNote)}</textarea></div><div class="row" style="margin-top:12px;justify-content:flex-end"><button class="btn red" id="aRev"${db ? "" : " disabled"}>Mark reviewed</button></div>` : `<p style="margin:0">${esc(w.adminNote)}</p>`}</div>` : ""}
@@ -640,6 +751,26 @@ function vReport() {
   f.oninput = e => { const t = e.target; if (t.dataset.w) wdraft[t.dataset.w] = t.value; if (t.dataset.h !== undefined) wdraft.hep[+t.dataset.h][t.dataset.k] = t.value; if (t.id === "hepQ") exSearch(t.value, FIELDS[p.field].c, "hepDrop"); snap(); };
   f.onclick = async e => {
     const t = e.target, pick = t.closest("#hepDrop button");
+    const wk = t.closest("[data-wk]");
+    if (wk && !wk.disabled) {
+      const k = wk.dataset.wk, v = wk.dataset.wv;
+      if (k === "plan") { const n = wk.dataset.wn; wdraft.plan[n] = wdraft.plan[n] === v ? "" : v; }
+      else if (k.startsWith("gp")) { const g = "g" + k.slice(2); wdraft.gp[g] = wdraft.gp[g] === v ? "" : v; }
+      else if (k === "fam") wdraft.fam = Number(wdraft.fam) === Number(v) ? "" : Number(v);
+      else wdraft[k] = wdraft[k] === v ? "" : v;
+      const on = k === "plan" ? wdraft.plan[wk.dataset.wn] : k.startsWith("gp") ? wdraft.gp["g" + k.slice(2)] : wdraft[k];
+      wk.parentElement.querySelectorAll("[data-wk]").forEach(b => b.setAttribute("aria-pressed", String(String(on) === b.dataset.wv)));
+      buzz(8); snap(); return;
+    }
+    if (t.id === "planHep") {
+      let n = 0;
+      exw.forEach(x => { const v = wdraft.plan[x.name], i = wdraft.hep.findIndex(h => h.name === x.name);
+        if (v === "stop") { if (i >= 0) { wdraft.hep.splice(i, 1); n++; } return; }
+        if (!v) return;
+        const row = { name: x.name, sets: x.last.sets || "", reps: x.last.reps || "", hold: x.last.hold || "", freq: x.last.freq || "1×/day", instr: v === "progress" ? "Progress: a little harder this week" : v === "change" ? "Change: new version shown in the session" : (x.last.lvl ? "Level: " + x.last.lvl : "") };
+        if (i >= 0) wdraft.hep[i] = { ...wdraft.hep[i], ...row, instr: row.instr || wdraft.hep[i].instr }; else wdraft.hep.push(row); n++; });
+      toast(n ? `Home programme updated from the plan (${n})` : "Tap Keep, Progress, Change or Stop first"); buzz(15); return vReport();
+    }
     if (pick) { const x = EX[+pick.dataset.i]; wdraft.hep.push({ name: x.n, sets: x.s, reps: x.r, hold: x.h === "0" ? "" : x.h, freq: x.q, instr: x.cue || "" }); return vReport(); }
     if (t.id === "hepAdd") { wdraft.hep.push({}); return vReport(); }
     if (t.id === "aiWeek") return aiWeek(p, mon);
@@ -1097,6 +1228,10 @@ function scoreOf(name, mon = monday(today())) {
     if (st.painChange !== null && st.painChange < 0) pts += Math.min(10, -st.painChange * 3);
     pts += 2 * seen.filter(s => s.patientId === pid && s.status === "Improvement").length;
     if (st.overall === "Improving") pts += 10;
+    /* rehab wins that scores alone miss: first-time moments and a step up the condition's ladder */
+    const rw = MPR.week(p, st.rec, DAYS.map((_, i) => S.sessions[sessKey(p.id, addDays(mon, i - 7))]).filter(Boolean));
+    pts += Math.min(15, 5 * rw.firsts.length);
+    if (rw.lad && rw.lad.best !== null && rw.lad.prev !== null) { const up = rw.lad.inv ? rw.lad.prev - rw.lad.best : rw.lad.best - rw.lad.prev; if (up > 0) pts += Math.min(10, 4 * up); }
     pts = Math.min(40, pts); improve += pts; if (pts) imp.push([p.name, pts]);
   });
   /* 2 · punctuality: on-time check-ins */
@@ -1106,7 +1241,8 @@ function scoreOf(name, mon = monday(today())) {
   const present = days.filter(d => workedOn(S.att[attKey(d, name)])).length;
   const sameDay = mine.filter(s => (s.updatedAt || "").slice(0, 10) === s.date || !s.updatedAt).length;
   const repOnTime = Object.values(S.weeks).filter(w => w.week === mon && (w.submittedBy || "").toLowerCase() === n && w.submittedAt && w.submittedAt.slice(0, 10) <= addDays(mon, 6)).length;
-  const regular = present * 8 + Math.min(30, sameDay * 2) + repOnTime * 10 + (streak(mon===monday(today())?today():addDays(mon,5)) >= 6 ? 15 : 0);
+  const complete = seen.filter(s => MPR.complete(S.patients[s.patientId], s).ok).length;
+  const regular = present * 8 + Math.min(30, sameDay * 2) + Math.min(30, complete * 2) + repOnTime * 10 + (streak(mon===monday(today())?today():addDays(mon,5)) >= 6 ? 15 : 0);
   /* 4 · hands-on therapy time (session minutes, not hours in the building) */
   const therapyMin = seen.reduce((a, s) => a + (Number(s.duration) || 0), 0);
   const hoursIn = days.reduce((a, d) => { const x = S.att[attKey(d, name)]; return a + (x?.inAt && x?.outAt ? (new Date(x.outAt) - new Date(x.inAt)) / 6e4 : 0); }, 0);
@@ -1117,9 +1253,9 @@ function scoreOf(name, mon = monday(today())) {
   /* 6 · patients treated: 2 points per session delivered this week, capped so volume never outweighs outcomes */
   const patients = Math.min(40, 2 * seen.length);
   const pillars = { improve, punctual, regular, therapy, patients, learn };
-  return { total: improve + punctual + regular + therapy + patients + learn, sessions: seen.length, pillars, imp, onTime, late, present, therapyMin, hoursIn: Math.round(hoursIn), sameDay, repOnTime };
+  return { total: improve + punctual + regular + therapy + patients + learn, sessions: seen.length, pillars, imp, onTime, late, present, therapyMin, hoursIn: Math.round(hoursIn), sameDay, repOnTime, complete };
 }
-const PILLARS = [["improve", "Patient improvement", "Outcome gains, goals, pain down", "var(--grn)"], ["punctual", "Punctuality", "On-time check-ins", "var(--cy)"], ["regular", "Regularity", "Days present, same-day records, reports on time", "var(--yel)"], ["therapy", "Hands-on therapy time", "Session minutes delivered, not hours in clinic", "var(--red)"], ["patients", "Patients treated", "2 points per session delivered (max 40)", "var(--amb)"], ["learn", "Learning", "Stories, quizzes, challenges & sharing (max 40) + games (max 10)", "var(--vi)"]];
+const PILLARS = [["improve", "Patient improvement", "Outcome gains, goals, pain down, first-time moments, a step up the ladder", "var(--grn)"], ["punctual", "Punctuality", "On-time check-ins", "var(--cy)"], ["regular", "Regularity", "Days present, same-day records, complete wrap-ups, reports on time", "var(--yel)"], ["therapy", "Hands-on therapy time", "Session minutes delivered, not hours in clinic", "var(--red)"], ["patients", "Patients treated", "2 points per session delivered (max 40)", "var(--amb)"], ["learn", "Learning", "Stories, quizzes, challenges & sharing (max 40) + games (max 10)", "var(--vi)"]];
 function scoreCard(sc) {
   const max = Math.max(40, ...Object.values(sc.pillars));
   return `<div class="card rise"><div class="ch"><h3>⚡ My MotionPlus score</h3><button class="btn sm ghost" data-ach title="Make a shareable photo">📸 Share</button><b style="font:800 26px Sora,sans-serif" class="grad">${sc.total} pts</b></div>
@@ -1676,7 +1812,7 @@ function nextUnrecorded(exceptId) { const td = today(); return myClinicPatients(
 function copyLast(p) {
   const pv = prevSession(p.id, draft.date); if (!pv) return false;
   draft.acts = { ...(pv.acts || {}) }; draft.actNotes = pv.actNotes || ""; draft.duration = pv.duration || draft.duration;
-  draft.exercises = (pv.exercises || []).map(x => ({ ...x, remarks: "" })); snap(); return true;
+  draft.exercises = (pv.exercises || []).map(x => ({ ...x, remarks: "", how: "", vs: "" })); draft.w = MPR.carry(pv.w); snap(); return true;
 }
 function quickLog(pid) {
   const p = S.patients[pid]; openSession(pid, today());
