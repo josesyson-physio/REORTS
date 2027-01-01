@@ -1,49 +1,73 @@
-# MotionPlus Records — design guide for Astra
+# REPORTS: design guide for Astra
 
-This is the source of the MotionPlus Records app (by MotionPlus Physio). Astra handles the **visual design** (UI and UX look and feel). The logic, data and security stay as they are.
+Astra designs how REPORTS and REPORTS Admin look. Claude builds the features and keeps the logic, the saved data and the privacy rules. This guide says what Astra may change, so nothing breaks.
 
-## Where the app runs
-The live app runs as a **Claude artifact**. Its saved data, one-time login, Claude AI copilot, voice notes and PDF downloads only work inside Claude. Opened from GitHub Pages or a local file, the screens will show but nothing will save.
+## The two apps
 
-**Workflow:** Astra edits the design → send the changed files back to Claude → Claude checks them and updates the live app.
+- **REPORTS** (the top folder) is the therapists' phone app. It installs from GitHub Pages, works offline and keeps records only on each phone. It has a dark theme only.
+- **REPORTS Admin** (`admin/`) is the clinic's laptop app. It works offline and keeps records and patient names only on that laptop. Its light and dark themes follow the laptop's setting.
+
+## How a design round works
+
+1. Work on the branch `design-astra`, never on `main`. `main` is the live app that every therapist uses.
+2. Change only how things look, within the table and rules below.
+3. List every file you changed and what changed in each.
+4. Claude tests the branch, sends preview files to Dr. Jose, then puts it live on a quiet evening. Claude also updates the offline-copy versions in `sw.js` and `admin/sw.js`, so leave those two files alone.
+
+Rounds, starting with the screens used most:
+
+1. The phone's session record (the four cards and the save bar), Today and the patient page.
+2. The rest of the phone app.
+3. REPORTS Admin and the printed reports.
 
 ## Files
-| File | What it is | Astra may edit? |
-|---|---|---|
-| `index.html` | Page shell and **all CSS** (6 `<style>` blocks), sidebar, patient form, overlays | ✅ CSS freely; HTML carefully (see rules) |
-| `app.js` | All screens and logic (HTML for each screen is built here as text) | ⚠️ Only wording and inline `style="…"` values; never logic |
-| `tools.js` | The 47 clinical tools | ⚠️ Wording and inline styles only |
-| `vibe.js` | Welcome intro animation and confetti | ✅ Colours, timing, wording of the intro lines |
-| `pdf.js` | Weekly PDF report layout (jsPDF, millimetres) | ⚠️ Colours (`NAVY`, `RED`, `YEL`…) and font sizes only |
-| `library.json`, `exercises.json` | Clinical content | ❌ Do not edit |
-| `logo.jpg`, `logos/*.jpg` | Brand logos | ❌ Keep unchanged (MotionPlus logo must stay as is) |
 
-## The CSS, block by block (`index.html`)
-1. **Design tokens** (`:root`, top of file): every colour lives here. `--red #ff3b47`, `--yel #ffd400`, `--cy #39d0ff`, `--vi #9b7bff`, `--grn #2fe39a`, `--bg #070a12`, `--card` (glass), `--ink` (text), `--mute` (secondary text), `--line` (borders), `--grad` (the red → orange → yellow brand gradient). **Change the look here first.**
-2. **Shell**: sidebar (`aside`, `.brand`, `.lvl` level card, `.nav`), top header (`.top`), mobile bottom bar (inside `@media (max-width:900px)`).
-3. **Components**: `.btn` (`.red` primary, `.ghost`, `.cy`, `.sm`), `.card`, `.kpi`, `.pill` (`.g` green, `.r` red, `.a` amber, `.n` blue), `.chip` (protocol tags), `.seg` (score buttons), `.meas` (score rows), tables, `.drop` (search dropdowns), `.focus` (Where to focus card), `.flag` (red flags), `.tabs`, `.dots` (attendance days), animations `.pop` and `.rise`.
-4. **Overlays**: `#intro` (welcome film), `#gate` (one-time setup screen: `.g-tile`, `.checkin`), `#boost` (daily boost pop-up), `#thanks` (check-out screen), `.ring` (progress ring), `.game` / `.qopt` (Break zone), `.feed`, `.fact`, `.hero`.
-5. **Handbook**: `.hb-hero`, `.shelf` (8 coloured shelves), `.tcard` (guide cards), `.exgrid` / `.exc` (exercise cards), `.hb-read` reading view, `.stepper` (treatment-flow steps).
-6. **Production polish** (`<style id="pro">`): aurora background (`body::before`), grain (`body::after`), glowing card edges (`.card::after`), screen transitions (`main.enter`), shortcut tiles (`.qa`), copy-last banner (`.quick`), sticky save bar (`.savebar`), command bar (`#pal`), floating ⚡ button (`#fab`).
+| File | What Astra may change |
+| --- | --- |
+| `index.html` (phone) | The CSS in its `<style>` blocks, freely; the page markup, carefully |
+| `app.js`, `tools.js` | Wording and inline `style` values only |
+| `vibe.js` | Colours, timing and wording of the welcome intro and confetti |
+| `pdf.js` | Colours (`NAVY`, `RED`, `YEL` and the rest) and font sizes only |
+| `admin/admin.css` | Anything |
+| `admin/index.html`, `admin/admin.js` | Markup carefully; in `admin.js`, wording and inline styles only |
+| `rehab.js`, `local.js`, `inbox.js`, `outbox.js`, `admin/qrcode.js`, `sw.js`, `admin/sw.js`, every `.json` file | Nothing. Their words are saved inside records, or they run storage, sending and the offline copy |
+| `logo.jpg`, `logos/` | Nothing. The MotionPlus Physio logo stays as it is |
 
-## Rules (so nothing breaks)
-- **Never rename or remove an `id`** (for example `main`, `nav`, `meCard`, `clinic`, `sForm`, `pDlg`, `gate`, `toast`). The code finds elements by id.
-- **Never remove a class that the code uses for behaviour**: `chip`, `seg`, `act`, `y`, `qopt`, `ok`, `no`, `drop`, `picker`, `[data-…]` attributes, `hidden`. Adding extra classes is fine.
-- Keep the 5 `<script>` tags at the end of `index.html`, in the same order.
-- Keep fonts loading from Google Fonts or cdnjs only (other hosts are blocked inside Claude).
-- Keep it accessible: text contrast at least 4.5:1, buttons at least 44 px tall, visible focus ring, and keep the `prefers-reduced-motion` rule.
-- Keep it dark-mode and mobile-first: test at 390 px wide and 1366 px wide.
-- Brand: MotionPlus red, yellow and navy family. The MotionPlus Physio logo stays unchanged.
+## Rules
 
-## Screens to review
-Home (Today's mission, shortcut tiles, patient list, score, badges, team wins, feed) · Session record · Patient profile · Weekly report · Toolkit · Handbook (home and reading view) · Break zone · One-time setup · Daily boost · Check-out thank-you · Command bar (⌘K).
+- Never rename or remove an `id`, a `data-` or `aria-` attribute, or a class the code uses, such as `seg`, `chip`, `wstep`, `act` or `hidden`. Adding classes is fine.
+- Keep the `<script>` tags in both `index.html` files in the same order.
+- Add no new internet addresses. Fonts come only from Google Fonts or cdnjs, the only outside hosts the offline copy keeps. No pictures or icons from other websites, and no analytics.
+- Keep the privacy wording: the Patient code box and its hint, the consent text, the "only on this laptop" labels, and the token warnings on the Brain and Inbox pages.
+- Accessibility: text contrast at least 4.5:1, phone buttons at least 48 px tall, visible focus rings, the `prefers-reduced-motion` rule, and never colour as the only signal.
+- Keep the phone's dark theme, and both of the admin's themes.
+- Keep what every sentence means. New or reworded text goes to Dr. Jose for approval first.
+- Check the design at 360 and 390 px on a phone, and at 1366 and 1920 px on a laptop.
 
-## Sending changes back
-Return the **whole changed files** (usually just `index.html`, sometimes `vibe.js`), not snippets. Claude will check them against these rules and update the live app.
+## Where the styles live
 
+**Phone, `index.html`.** The colour tokens are in `:root` at the top: `--red #ff3b47`, `--yel #ffd400`, `--grn #2fe39a`, `--amb #ffb547`, `--cy #39d0ff`, `--vi #9b7bff`, `--navy #16233a`, `--bg #070a12`, plus `--ink`, `--mute`, `--line` and `--grad` (red to orange to yellow). Change the look there first. Named blocks:
 
-## Learn & Share feed (added 24 Dec)
-- Styles live in `<style id="growth">` in index.html (series cards, article reader, knowledge map). Safe to restyle.
-- Content lives in `learn-feed.json` (daily posts, Friday drop themes, sources, knowledge-map text). Edit text there, keep the field names.
+- `login`: the passcode box and sign-in
+- `phoneapp`: the installed app's opening screen and phone layout
+- `wrapcss`: the four after-session cards, the save bar's record check, the end-of-day strip, closing a case, the Saturday check-in and Automatic sending
+- `pro`: polish, such as the background, screen transitions and the sticky save bar
+- `growth`: Learn & Share
+- `instruments`: the Motion symbol font and the instrument dial
+- `ach`: the achievement card
+
+**Admin, `admin/admin.css`.** The tokens are in `:root` at the top, with a dark set under `prefers-color-scheme: dark`. Printed reports use the `.doc` rules and the `@media print` rules.
+
+## Design direction
+
+- **Phone:** a short game after each session. Brand red for the one main button on each screen; yellow for points and streaks; green for complete; amber for "still to tap"; cyan and violet only in the learning areas. Main actions sit at the bottom, in thumb reach. Cards slide in 150 to 250 ms, and a tick pops when a card is complete. Confetti is kept for real moments, such as all wrap-ups done or a first-time moment.
+- **Admin:** a calm clinical desk. Navy and white; red only for the main button and urgent flags; amber for "look soon", blue for "due", green for good news. Today's jobs is the heart of the app, and every job opens its page in one click.
+- **Both:** each of the 9 condition profiles gets its own small icon and tint, always with its name beside it.
+- **Printed reports:** A4, a premium hospital look that still prints well in black and white. Logo top left, clinic details top right, the one-sentence headline first, signed as Dr. Jose by default, with a page number and "Confidential patient record" in each footer.
+
+## Learn & Share feed
+
+- Styles live in `<style id="growth">` in `index.html` (series cards, article reader, knowledge map). Safe to restyle.
+- Content lives in `learn-feed.json`: leave it to Claude.
 - Keep these ids and data attributes: `gQuiz`, `gDare`, `gNote`, `gNoteB`, `gCopy`, `gListen`, `data-gs`, `data-gv`, `data-gt`, `data-qo`, `data-zoom`.
 - `growth-map.jpg` is the growth map image used on Home and the Knowledge map.
