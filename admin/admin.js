@@ -1288,14 +1288,15 @@ function otherList() {
 function rehabReview(care, from, now) {
   const RX = window.MPR; if (!RX) return "";
   const rows = {}, ev = [], fs = [];
-  care.forEach(p => sessOf(p.id).filter(s => s.date >= from && s.date <= now && s.attendance === "Present").forEach(s => {
+  /* only sessions saved with the wrap-up cards (wv): records from before the update had no cards to fill, so they never count as missing */
+  care.forEach(p => sessOf(p.id).filter(s => s.date >= from && s.date <= now && s.attendance === "Present" && s.wv).forEach(s => {
     const t = s.therapist || "—", o = rows[t] ||= { t, n: 0, ok: 0, miss: {} }, c = RX.complete(p, s); o.n++;
     if (c.ok) o.ok++; else c.miss.forEach(m => { o.miss[m[0]] = (o.miss[m[0]] || 0) + 1; });
     RX.events(s).forEach(e => ev.push({ p, d: s.date, e })); RX.firsts(s).forEach(f => fs.push({ p, d: s.date, f }));
   }));
   const T = Object.values(rows).sort((a, b) => a.ok / a.n - b.ok / b.n), ol = otherList(), pick = new Set(store.get("set/otherPick")?.keys || []);
   return `<div class="grid g2" style="margin-top:18px">
-    <section class="card"><h2>After-therapy wrap-ups</h2><p class="muted small">Last 4 weeks · complete means every key tap was made</p>${T.length ? `<div class="tw"><table class="t"><thead><tr><th scope="col">Therapist</th><th scope="col" class="n">Sessions</th><th scope="col">Complete</th><th scope="col">Missed most often</th></tr></thead><tbody>${T.map(o => `<tr><td>${esc(o.t)}</td><td class="n">${o.n}</td><td>${pctChip(Math.round(o.ok * 100 / o.n))}</td><td>${esc(Object.entries(o.miss).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([k, n]) => `${k.toLowerCase()} (${n})`).join(", ") || "—")}</td></tr>`).join("")}</tbody></table></div>` : '<p class="muted">No wrap-ups yet. They arrive with the weekly PDFs once therapists use the new cards.</p>'}</section>
+    <section class="card"><h2>After-therapy wrap-ups</h2><p class="muted small">Last 4 weeks · complete means every key tap was made</p>${T.length ? `<div class="tw"><table class="t"><thead><tr><th scope="col">Therapist</th><th scope="col" class="n">Sessions</th><th scope="col">Complete</th><th scope="col">Missed most often</th></tr></thead><tbody>${T.map(o => `<tr><td>${esc(o.t)}</td><td class="n">${o.n}</td><td>${pctChip(Math.round(o.ok * 100 / o.n))}</td><td>${esc(Object.entries(o.miss).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([k, n]) => `${k.toLowerCase()} (${n})`).join(", ") || "—")}</td></tr>`).join("")}</tbody></table></div>` : '<p class="muted">No wrap-ups yet. They arrive once therapists start using the new cards.</p>'}</section>
     <section class="card"><h2>Milestones and safety</h2><p class="muted small">Last 4 weeks</p>
       ${fs.length ? `<h3>★ First-time moments (${fs.length})</h3><ol class="mtl">${fs.sort((a, b) => b.d.localeCompare(a.d)).slice(0, 12).map(x => `<li><b>${esc(niceS(x.d))}</b> <a href="#patient/${esc(x.p.id)}">${esc(dn(x.p))}</a> · ${esc(x.f)}</li>`).join("")}</ol>` : '<p class="muted">No first-time moments recorded yet.</p>'}
       <h3>⚠ Safety events (${ev.length})</h3>${ev.length ? `<ul class="mtl">${ev.sort((a, b) => b.d.localeCompare(a.d)).slice(0, 12).map(x => `<li><b>${esc(niceS(x.d))}</b> <a href="#patient/${esc(x.p.id)}">${esc(dn(x.p))}</a> · ${esc(x.e)}</li>`).join("")}</ul>` : '<p class="muted">None recorded.</p>'}</section>
