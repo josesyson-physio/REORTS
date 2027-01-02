@@ -980,6 +980,86 @@ button:active{transform:scale(.98)}
 .reckey{font:800 30px/1.2 ui-monospace,Menlo,monospace;letter-spacing:.12em;text-align:center;margin:6px 0 14px;padding:14px;border-radius:14px;background:color-mix(in srgb,var(--pop) 12%,var(--card));border:1px dashed color-mix(in srgb,var(--pop) 50%,var(--line))}
 #recF{margin-top:10px}
 </style>
+<style id="astra1">
+/* Round 1 look, from Astra's design, brighter and more colourful: story bars on the four cards, chunky choices,
+   a save bar that glows when the record is complete, bento tiles on Today, a colour and icon for each condition. */
+:root{--mint:#65f5ce;--sunny:#ffe04b;--pinky:#ff7cc0;--sky:#5ed3ff;--grape:#b794ff;--surf:#131e30;--edge:#2c3a50;--spring:cubic-bezier(.22,1.45,.42,1)}
+.btn,.chip,.seg button,.lad button,.pair button,.wstep{transition:transform .16s var(--spring),background .2s,border-color .2s,color .2s,box-shadow .2s}
+.btn:active,.chip:active,.seg button:active,.lad button:active,.pair button:active,.wstep:active{transform:scale(.96)}
+@keyframes squish{0%{transform:scale(.95,.9)}65%{transform:scale(1.01,1.05)}}
+@keyframes slidein{from{transform:translateX(10px);opacity:.35}}
+@keyframes glow{from{box-shadow:0 0 0 #4afcc600}70%{box-shadow:0 0 30px #4afcc677}}
+@keyframes land{from{transform:translateY(6px) scale(.97);opacity:.3}}
+
+/* the four wrap-up cards: a bright colour for each card, story-style bars that fill as each card is done */
+#sForm{--acc:var(--sky)}
+#sForm:has(.wstep.on[data-step="1"]){--acc:var(--sunny)}
+#sForm:has(.wstep.on[data-step="2"]){--acc:var(--pinky)}
+#sForm:has(.wstep.on[data-step="3"]){--acc:var(--mint)}
+#sForm .wsteps{gap:8px;margin:18px 0 10px}
+#sForm .wstep{--c:var(--sky);position:relative;background:none;border:0;padding:17px 2px 4px;min-height:60px;color:var(--mute);border-radius:10px}
+#sForm .wstep[data-step="1"]{--c:var(--sunny)}#sForm .wstep[data-step="2"]{--c:var(--pinky)}#sForm .wstep[data-step="3"]{--c:var(--mint)}
+#sForm .wstep::before,#sForm .wstep::after{content:"";position:absolute;left:0;right:0;top:2px;height:7px;border-radius:9px;background:#34415a}
+#sForm .wstep::after{background:var(--c);transform-origin:left;transform:scaleX(0);transition:transform .21s ease;box-shadow:0 0 12px -2px var(--c)}
+#sForm .wstep.on::after{transform:scaleX(.35)}
+#sForm .wstep.done::after{transform:scaleX(1)}
+#sForm .wstep b{width:28px;height:28px;background:#1c2940;color:var(--ink);box-shadow:inset 0 0 0 1px #46546b}
+#sForm .wstep.on{color:var(--c);background:none;border:0;font-weight:700}
+#sForm .wstep.on b{background:var(--c);color:#0b1020;box-shadow:0 0 0 4px color-mix(in srgb,var(--c) 25%,transparent)}
+#sForm .wstep.done b{background:color-mix(in srgb,var(--c) 22%,#0b1020);color:var(--c);box-shadow:inset 0 0 0 1px var(--c)}
+#sForm .wbar{height:5px;margin-bottom:14px;background:#22304a}
+#sForm .wbar i{background:linear-gradient(90deg,var(--sky),var(--sunny),var(--pinky),var(--mint))}
+#sForm .wcard{background:var(--surf);border:1px solid var(--edge);border-top:3px solid var(--acc);border-radius:23px;padding:6px 15px 18px;margin-right:8px;box-shadow:9px 0 0 -4px #324762,17px 0 0 -8px #202e45;animation:slidein .23s cubic-bezier(.16,.82,.36,1) both}
+#sForm .wct{font-size:22px;letter-spacing:-.035em;color:var(--ink)}
+#sForm .chips{gap:9px}
+#sForm .chip{min-height:48px;padding:10px 15px;border-radius:17px;background:#1c2940;border:1px solid #46546b;color:var(--ink);font-weight:600;box-shadow:none}
+#sForm .chip[aria-pressed=true]{background:color-mix(in srgb,var(--acc) 20%,#0e1a2a);border-color:var(--acc);color:#fff;box-shadow:0 0 18px -6px var(--acc);animation:squish .2s var(--spring)}
+#sForm .chip[aria-pressed=true]::before{content:"\2713\00a0";font-weight:800;color:var(--acc)}
+#sForm .chip.first[aria-pressed=true]{background:linear-gradient(100deg,#ff5a6e,#ff9a3d 55%,#ffd84d);border-color:transparent;color:#1a0d00}
+#sForm .chip.first[aria-pressed=true]::before{color:#1a0d00}
+#sForm .seg button{min-height:48px;min-width:48px;border-radius:14px;background:#1c2940;border-color:#46546b}
+#sForm .seg button[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:#0b1020;animation:squish .2s var(--spring)}
+#sForm .lad button{min-height:52px;border-radius:16px;background:#1c2940;border-color:#46546b}
+#sForm .lad button[aria-pressed=true]{background:color-mix(in srgb,var(--acc) 18%,#0e1a2a);border-color:var(--acc)}
+#sForm .lad button[aria-pressed=true] b{background:var(--acc);color:#0b1020}
+#sForm .exl{border-radius:18px;background:#16223a;border-color:var(--edge)}
+
+/* save bar: warm while taps are missing, glowing mint when the record is complete */
+.savebar{background:#221d12f2;border:1px solid #5b4a22;border-radius:20px;backdrop-filter:blur(6px)}
+.savebar .note{color:#ffd98a}
+.savebar:not(.ready) #sNext{background:var(--sunny);border-color:var(--sunny);color:#1a1300}
+.savebar.ready{background:#0e2426f2;border-color:var(--mint);animation:glow .24s ease-out}
+.savebar.ready .note{color:var(--mint)}
+.savebar.ready #sNext{background:var(--mint);border-color:var(--mint);color:#062a24;box-shadow:0 0 21px #4afcc655}
+
+/* Today: bento tiles */
+.rounds{background:radial-gradient(ellipse at 0% 0%,#164441,transparent 70%),radial-gradient(ellipse at 100% 100%,#3b1d4a,transparent 70%),var(--surf);border:1px solid #245353;border-radius:24px;animation:land .2s ease-out both}
+.dial{background:conic-gradient(var(--mint) var(--pc),#335456 0);box-shadow:0 0 26px -6px #65f5ce99}
+.pair button{border-radius:18px;min-height:52px;font-weight:700}
+.pair button:nth-child(1){background:linear-gradient(135deg,#143a46,#142235);border-color:#2a6377;color:#c9f4ff}
+.pair button:nth-child(2){background:linear-gradient(135deg,#3d3214,#241f19);border-color:#6b5a25;color:#ffeab0}
+.pair button:nth-child(3){background:linear-gradient(135deg,#3a2046,#221a31);border-color:#5e3b73;color:#eed9ff}
+.pair #cvB.on{border-color:var(--sunny);color:var(--sunny)}
+.wrapbar{border-radius:20px;background:linear-gradient(120deg,#3a2a12,#1b2339);border-color:#7a5a2a}
+.wrapbar.done{background:linear-gradient(120deg,#123a33,#162a3a);border-color:#57dfb4;color:#d8fff3;animation:land .24s var(--spring) both}
+.wrapbar .chip{border-radius:14px;min-height:44px}
+.caseRow{border-radius:21px;background:var(--surf);border-color:var(--edge);animation:land .18s ease-out both}
+.caseRow[style*="--tone"]{background:linear-gradient(100deg,color-mix(in srgb,var(--tone) 10%,var(--surf)),var(--surf) 55%);border-color:color-mix(in srgb,var(--tone) 30%,var(--edge))}
+.caseRow[style*="--tone"] .btn.red{background:var(--tone);border-color:var(--tone);color:#0b1020}
+.caseRow[style*="--tone"] .linkb,.caseRow[style*="--tone"] .btn.ghost{color:var(--tone)}
+
+/* a colour and icon for each condition */
+html .av,html .person .av{background:color-mix(in srgb,var(--tone,#7cc7ff) 18%,#0c1424)!important;color:var(--tone,#7cc7ff)!important;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--tone,#7cc7ff) 50%,transparent)}
+.person .ctag{display:inline-flex;align-items:center;gap:5px;width:max-content;max-width:100%;color:var(--tone);font-weight:700;font-size:12.5px;margin:3px 0 1px;background:color-mix(in srgb,var(--tone) 14%,transparent);border-radius:99px;padding:1px 10px 1px 7px}
+
+/* patient page: a warm re-test tile, closing the case kept apart at the bottom */
+.quick.due{background:linear-gradient(120deg,#3b2f16,#2a2218);border:1px solid #806334;border-radius:20px;color:#ffeccb}
+.quick.due b{color:var(--sunny)}
+.ptail{margin:34px 0 8px;padding-top:20px;border-top:1px solid var(--edge);display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.ptail .note{margin:0;flex:1 1 200px}
+.btn.danger{color:#ff9aa2;border:1px solid #874655;background:transparent}
+@media (prefers-reduced-motion:reduce){#sForm .wcard,#sForm .chip,#sForm .seg button,.savebar,.rounds,.caseRow,.wrapbar{animation:none!important}#sForm .wstep::after{transition:none!important}}
+</style>
 <script src="rehab.js"></script>
 <script src="app.js"></script>
 <script src="pdf.js"></script>
